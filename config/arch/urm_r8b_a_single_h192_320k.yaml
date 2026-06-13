@@ -1,0 +1,36 @@
+# R8b-a — Single-module h=192, 320K optimizer steps (PARAM-closest control for R8a).
+# Closes the gradient-steps confound: R8a took 320K optimizer steps (n_sup=4 x 80K
+# batches); this gives a FLAT single-module model the SAME optimizer-step count
+# (320K batches x 1 step/batch, via epochs x4 = 126360) to test whether single-shot
+# eval catches up to R8a (25.40%) WITHOUT the hierarchy. Arch identical to R5a h=192
+# (~300.7K params, param-closest to R8a's 270.5K). Run at 2 seeds (headline rests here).
+# Decision rule in docs_hypotheses.md R8b-a.
+name: urm.urm_energy@ARCModel
+loss:
+  name: losses@EnergyLossHead
+  loss_type: stablemax_cross_entropy
+  energy_loss_weight: 0.0
+  ranking_margin: 0.1
+
+loops: 8
+num_layers: 1
+hidden_size: 192
+num_heads: 4
+expansion: 2
+
+attn_dropout: 0.1
+mlp_dropout: 0.1
+recurrence_noise: 0.0
+
+puzzle_emb_ndim: ${.hidden_size}
+pos_encodings: rope
+
+energy_threshold: 0.005
+min_steps: 8
+
+refinement: urm
+stopping: qhalt
+ranking: qhalt
+
+ema: True
+ema_rate: 0.999

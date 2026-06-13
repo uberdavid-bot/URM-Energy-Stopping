@@ -1,0 +1,31 @@
+# R8b-e — H/L n_sup=4, UNDETACHED carry (TRM-recipe ablation).
+# Isolates whether TRM's detach-between-steps specifically matters or any carry helps.
+# hl_detach_carry=false: all 4 supervision steps build ONE graph (full backprop through
+# all 4x8 evals), single backward + single optimizer step per batch (standard BPTT deep
+# supervision => 80K optimizer steps, NOT 320K). WATCH VRAM: full 32-eval graph at batch
+# 512 (R8a held only 1 sup-step graph at 2.59GB; this holds ~4x). If OOM, drop
+# global_batch_size to 256 in the script and DOCUMENT it as a confound.
+# Decision rule in docs_hypotheses.md R8b-e.
+name: urm.urm_hl@HLModel
+loss:
+  name: losses@HLLossHead
+  loss_type: stablemax_cross_entropy
+
+num_layers: 1
+hidden_size: 128
+num_heads: 4
+expansion: 2
+
+attn_dropout: 0.1
+mlp_dropout: 0.1
+
+puzzle_emb_ndim: ${.hidden_size}
+pos_encodings: rope
+
+hl_T: 2
+hl_K: 3
+n_sup: 4
+hl_detach_carry: false
+
+ema: True
+ema_rate: 0.999

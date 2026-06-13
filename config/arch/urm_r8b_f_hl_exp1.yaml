@@ -1,0 +1,30 @@
+# R8b-f — H/L n_sup=4, MLP expansion halved (PARAM control).
+# Halves MLP expansion (2 -> 1), keeps h=128 (the capacity finding is attention-not-MLP;
+# h<128 trips the known attention cliff and makes a negative uninterpretable).
+# PARAM NOTE: exp=1 lands at ~202K params, NOT R4d's 137K — at h=128 the two attention
+# stacks (~130K) already exceed 137K, so 137K is UNREACHABLE without trimming attention
+# (forbidden). 202K is param-CLOSEST to R4e h=160 (211K, single-shot 23.72%), so this
+# run is really "H/L at ~R4e's param budget vs R4e single-shot." See docs_hypotheses.md
+# R8b-f for the adjusted decision rule (compare vs BOTH R4d 21.25% and R4e 23.72%).
+name: urm.urm_hl@HLModel
+loss:
+  name: losses@HLLossHead
+  loss_type: stablemax_cross_entropy
+
+num_layers: 1
+hidden_size: 128
+num_heads: 4
+expansion: 1
+
+attn_dropout: 0.1
+mlp_dropout: 0.1
+
+puzzle_emb_ndim: ${.hidden_size}
+pos_encodings: rope
+
+hl_T: 2
+hl_K: 3
+n_sup: 4
+
+ema: True
+ema_rate: 0.999

@@ -44,6 +44,11 @@ class HLModelConfig(BaseModel):
     hl_K: int = 3
     # Deep supervision: supervision steps per batch (carry detached between steps)
     n_sup: int = 4
+    # TRM recipe: detach (h, l) carry between supervision steps (per-step backward +
+    # optimizer step). When False (R8b-e ablation), the carry is NOT detached: all
+    # n_sup steps build one graph, a single backward + optimizer step per batch
+    # (standard BPTT deep supervision). Default True reproduces R8a.
+    hl_detach_carry: bool = True
 
 
 class HLModel(nn.Module):

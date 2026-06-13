@@ -1482,3 +1482,82 @@ Train exact (per sup step): 47.46% → 62.30% → 64.26% → **66.41%**. Train/e
 **Compute caveat (honest framing).** R8a uses the same number of BATCHES as an 80K run but **4× the optimizer steps (320K)** and ~2.5× the wall-clock (6h47m vs R4e's 2h38m), because it backprops per supervision step. So R8a is param-ish-matched (271K, between R4e 211K and R5a 301K) but NOT optimizer-step- or wall-clock-matched. The key control that isolates the hierarchy from "just more training": **R5c showed longer training (120K) lifts pass@K but NOT single-shot** (R5c single-shot stayed at 23.89%, flat vs R4e). R8a lifts single-shot to 25.40% AND pass@1000 to 65.58% — the single-shot lift is the thing extra training alone does not buy, which is evidence the H/L slow/fast split is contributing structure, not just more gradient steps. A fully compute-matched comparison (single-module h=160/h=192 trained to 320K optimizer steps) is the cleanest next control if the ablations leave ambiguity.
 
 **Verdict on the null hypothesis** ("width is the only lever; the hierarchy spends params on a structural prior ARC-10×10 doesn't need; detached carry forfeits full-trajectory credit assignment"): **rejected at this scale.** The detach-between-supervision-steps TRM recipe did not forfeit accuracy — it produced the best single-shot and pass@K numbers in the project. The per-supervision-step curve peaks at step 2 and holds (24.08 → 26.09 → 25.90 → 25.40), i.e. the carried-detached state keeps improving across supervision steps rather than collapsing.
+
+## R8b series — controls isolating WHY R8a's hierarchy won (pre-committed)
+
+Date: 2026-06-13
+Configs: `config/arch/urm_r8b_{a..f}_*.yaml`. Script: `scripts/train_r8b_ablations.sh` (sequential, overnight). Summary TSV: `results/r8b_summary.tsv` (one line per run on completion).
+
+R8a (H/L hierarchy) beat every single-module baseline (25.40% eval exact, pass@1 32.47%, pass@1000 65.58%) but at **4× the optimizer steps** of an 80K run and with a **3-change bundle** (H/L split + one-decode-per-sup-step + detach-carry TRM recipe). R8b runs six controls to attribute the gain. **Decision rules are pre-committed here, before any R8b result.** Ordered invalidate-first: the headline-defending controls (a, b) run before the enriching ablations, so an early result that moves the framing saves budget. R8c (GRAM on the hierarchy) is OUT OF SCOPE for R8b.
+
+**Cross-run reference points:** R4d single-module h=128 21.25% / R4e h=160 23.72% / R5a h=192 24.64% (all 80K steps); R5c h=160 @120K 23.89% single-shot (longer training lifts pass@K not single-shot); **R8a 25.40%** (320K optimizer steps).
+
+### R8b-a — Single-module h=192, 320K optimizer steps (PARAM-closest control) — 2 SEEDS
+Config: `urm_r8b_a_single_h192_320k.yaml` (ARCModel h=192, **300,674 params** — closest to R8a's 270,497). 320K optimizer steps via epochs=126360 (4× R5a's 31590), eval_interval=8424 (15 evals), 1 optimizer step/batch. Run at **seed=0 and seed=1** (the headline rests on this control).
+
+**Purpose:** close the gradient-steps confound. R5c only reached 120K optimizer steps; this gives a flat single-module model the SAME 320K as R8a.
+
+**Decision rule (pre-committed):**
+- If final single-shot eval exact stays **≥2pp below R8a's 25.40%** (i.e. ≤23.40%, ~R4e/R5a territory) across both seeds → **structure claim HOLDS**: gradient steps alone don't explain R8a's gain; the H/L bundle is doing real work. Headline stands: "the hierarchy beats width even at matched optimizer steps."
+- If it **closes to within 1pp** of 25.40% (≥24.40%) → **claim WEAKENS** to "structure is a more efficient *route* to the same accuracy" — still publishable, different headline ("H/L reaches in 271K params what a 301K flat model needs 320K steps for"). Pre-committed: do NOT bury this; it reframes R8a from "structure wins" to "structure is efficient."
+- In between (23.40–24.40%) → partial; report the gap and treat R8a's structure margin as ~1–2pp, not 1.7pp clean.
+
+**What a negative means:** if the single-module h=192 at 320K *matches or beats* R8a, the hierarchy bundle added nothing over compute — R8a's win was the 4× optimizer steps, and the whole R8 line collapses to "train the flat model longer." This is the single most important control; it runs first for that reason.
+
+### R8b-b — Single-module h=128, 320K optimizer steps (WIDTH-closest control)
+Config: `urm_r8b_b_single_h128_320k.yaml` (ARCModel h=128, **136,978 params** = R4d). 320K optimizer steps via epochs=126360, eval_interval=8424.
+
+**Purpose:** same gradient-steps confound, anchored to each H/L *module's* width (h=128) rather than total params. Defends against "it's just 4× updates on the same width as the H/L modules."
+
+**Decision rule:** same thresholds as R8b-a vs R8a's 25.40%. Additionally, vs R4d's 80K result (21.25%): the R4d→R8b-b delta is the pure "4× longer training at h=128" effect — quantifies how much of any single-module gain is training length vs width. Expect R8b-b < R8b-a (less width) < R8a (hierarchy) if structure holds.
+
+**What a negative means:** if h=128 at 320K reaches R8a's range, the gain is training length at the module width, not the hierarchy.
+
+### R8b-c — H/L with Nsup=1 (MECHANISM-OFF / architectural bridge) — KEY DIAGNOSTIC
+Config: `urm_r8b_c_hl_nsup1.yaml` (HLModel, n_sup=1, **270,497 params**, same as R8a). 80K batches = 80K optimizer steps (1 sup step/batch), eval_interval=2106. ~8 block-evals/batch, ~2h. Cheapest run.
+
+**Purpose:** the cleanest "turn it off" control. Full H/L module structure but ONE supervision step — no detached-carry deep supervision. Bridges R4d (flat) and R8a (Nsup=4).
+
+**Decision rule (pre-committed — this disambiguates the two blog claims):**
+- If Nsup=1 H/L **already beats R4d (21.25%)** → the **H/L SPLIT** (slow fH / fast fL, separate params) is doing the work, independent of the deep-supervision recipe. Blog claim A: "a two-timescale split beats a flat block at matched width."
+- If Nsup=1 H/L is **≈ R4d (within ~1pp)** and only Nsup=4 pulls ahead → the **detached-carry deep-supervision RECIPE** is doing the work, not the split per se. Blog claim B: "TRM-style per-step supervision on a hierarchy is the lever; the split alone is inert."
+- Log explicitly which claim the result supports. (These need R8b-d for the curve shape.)
+
+**What a negative means:** Nsup=1 H/L far *below* R4d would mean the split actively hurts without deep supervision — informative, would point all credit to the recipe.
+
+### R8b-d — H/L with Nsup=2 (sweep midpoint)
+Config: `urm_r8b_d_hl_nsup2.yaml` (HLModel, n_sup=2, **270,497 params**). 80K batches = 160K optimizer steps, eval_interval=2106. ~16 block-evals/batch, ~3.5h.
+
+**Purpose:** give the Nsup curve a shape (1 → 2 → 4) instead of two endpoints.
+
+**Decision rule:** expect roughly monotonic 1 < 2 < 4 in single-shot eval if the recipe scales with supervision depth. A **plateau** (2 ≈ 4) means Nsup=2 already saturates the recipe (cheaper config is as good). **Non-monotonicity** (2 > 4, or 1 > 2) is itself informative — log it, do NOT smooth it. Read jointly with R8b-c to decide split-vs-recipe attribution.
+
+### R8b-e — H/L Nsup=4, UNDETACHED carry (TRM-recipe ablation)
+Config: `urm_r8b_e_hl_undetached.yaml` (HLModel, n_sup=4, `hl_detach_carry=false`, **270,497 params**). All 4 sup steps build ONE graph → single backward + single optimizer step/batch = **80K optimizer steps** (NOT 320K), eval_interval=2106. Full 32-eval graph at batch 512. **VRAM watch:** R8a held only a 1-sup-step graph (2.59 GB); this holds ~4×. If OOM, the script drops to batch 256 and that becomes a documented confound.
+
+**Purpose:** isolate whether TRM's *detach*-between-steps specifically matters, or whether any carry helps. This is standard BPTT deep supervision through the hierarchy (no detach).
+
+**Decision rule (pre-committed):**
+- Undetached **≈ R8a (within ~1pp)** → detach is a **free efficiency win** (TRM's choice costs nothing; good for the post — "you can detach and lose no accuracy"). Note the optimizer-step confound: undetached has 80K vs R8a's 320K, so ≈ would actually mean undetached is *more* step-efficient.
+- Undetached **notably better** than R8a → the detach recipe is **costing accuracy**; TRM's choice is a compute/accuracy trade, and R8a undersold the hierarchy.
+- Undetached **worse** than R8a → **detach is load-bearing for generalization** (TRM's claim holds); the per-step credit assignment beats full BPTT here.
+
+**What a negative means:** there's no "fail" here — every branch is a clean finding about the recipe. The only true negative is training instability/NaN from the deep undetached graph, which would be a practicality note.
+
+### R8b-f — H/L Nsup=4, MLP expansion halved (PARAM control)
+Config: `urm_r8b_f_hl_exp1.yaml` (HLModel, expansion=1, h=128, **202,385 params**). 80K batches = 320K optimizer steps, eval_interval=2106.
+
+**PARAM-COUNT REALITY (logged up front):** the brief targeted R4d's ~137K by halving MLP. **That is unreachable at h=128:** the two attention stacks alone are ~130K, so even expansion=1 lands at **202,385 params**, not 137K. Trimming further requires cutting h or heads — forbidden (h<128 trips the attention cliff, making a negative uninterpretable). So exp=1 / 202K is the *minimum* reachable by the allowed knob, and it happens to be **param-closest to R4e h=160 (211K)**, not R4d. The control is therefore "H/L at ~R4e's param budget."
+
+**Decision rule (pre-committed, adjusted for the real param count):**
+- If H/L-202K **still beats R4e (23.72%)** → the hierarchy is **structural, not a param-count effect**: at the same ~param budget as the best flat single-module model, the split+recipe wins. Strongest version of the structure claim.
+- If H/L-202K **falls to ~R4e level (23–24%)** → R8a's margin over R4e was **partly the extra ~60K params** (271K vs 211K); caveat the headline to "hierarchy + modest extra params," and the per-param efficiency claim weakens.
+- If H/L-202K **falls toward R4d (21%)** → MLP capacity in the modules matters more than expected; the hierarchy needs the wider MLP. Report as a capacity finding.
+
+**What a negative means:** H/L-202K dropping below R4e would show R8a's single-shot win does not survive param-matching to the best flat model — the cleanest possible deflation of the structure headline. Pre-committed to report it as such.
+
+### R8b appendix (OPTIONAL — only if budget remains)
+`urm_r8b_g_hl_halfwidth_APPENDIX.yaml` (HLModel h=92, **141,437 params** ≈ R4d's 137K by WIDTH). **Caveat baked into the config and here:** h=92 < 128 trips the attention cliff; a negative is AMBIGUOUS (hierarchy-needs-params vs starved-attention) and MUST NOT refute the structure claim. Appendix datapoint only.
+
+### R8b results
+TBD — populated by `results/r8b_summary.tsv` as runs complete (sequential, overnight; ~2-day series).

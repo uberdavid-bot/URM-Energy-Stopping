@@ -542,24 +542,19 @@ def train_batch_hl(
 
     batch = {k: v.cuda() for k, v in batch.items()}
     n_sup = train_state.model.n_sup
+    detach_carry = getattr(train_state.model, "detach_carry", True)
     loss_scale = 1.0 / global_batch_size
 
     carry = None
     sup_metrics = []
     lr_this_step = None
 
-    for _s in range(n_sup):
-        carry, loss, metrics, _, _ = train_state.model(
-            batch=batch, return_keys=[], carry=carry
-        )
-        (loss_scale * loss).backward()
-
+    def _optimizer_step():
+        nonlocal lr_this_step
         _allreduce_grads(train_state.model, world_size)
-
         if config.grad_clip_backbone > 0:
             params = [p for p in train_state.model.parameters() if p.grad is not None]
             torch.nn.utils.clip_grad_norm_(params, config.grad_clip_backbone)
-
         for optim, base_lr in zip(train_state.optimizers, train_state.optimizer_lrs):
             lr_this_step = compute_lr(base_lr, config, train_state)
             for param_group in optim.param_groups:
@@ -567,7 +562,29 @@ def train_batch_hl(
             optim.step()
             optim.zero_grad()
 
-        sup_metrics.append(metrics)
+    if detach_carry:
+        # TRM recipe (R8a): backward + optimizer step PER supervision step; carry
+        # detached between steps (the loss head returns it detached).
+        for _s in range(n_sup):
+            carry, loss, metrics, _, _ = train_state.model(
+                batch=batch, return_keys=[], carry=carry
+            )
+            (loss_scale * loss).backward()
+            _optimizer_step()
+            sup_metrics.append(metrics)
+    else:
+        # R8b-e ablation: undetached carry. All n_sup steps build ONE graph; sum
+        # the per-step losses, single backward + single optimizer step per batch
+        # (standard BPTT deep supervision). 1 optimizer step/batch, not n_sup.
+        total_loss = 0.0
+        for _s in range(n_sup):
+            carry, loss, metrics, _, _ = train_state.model(
+                batch=batch, return_keys=[], carry=carry
+            )
+            total_loss = total_loss + loss
+            sup_metrics.append(metrics)
+        (loss_scale * total_loss).backward()
+        _optimizer_step()
 
     train_state.step += 1
 
@@ -921,7 +938,11 @@ def launch(hydra_config: DictConfig):
             config=config.model_dump(),
             settings=wandb.Settings(_disable_stats=True),
         )
-        wandb.log({"num_params": sum(x.numel() for x in train_state.model.parameters())}, step=0)
+        _num_params = sum(x.numel() for x in train_state.model.parameters())
+        print(f"num_params: {_num_params} | n_sup: {getattr(train_state.model, 'n_sup', 'n/a')} "
+              f"| detach_carry: {getattr(train_state.model, 'detach_carry', 'n/a')} "
+              f"| total_steps(batches): {train_state.total_steps}")
+        wandb.log({"num_params": _num_params}, step=0)
         # save_code_and_config(config)
         save_code_and_config(config, config.checkpoint_path)
 

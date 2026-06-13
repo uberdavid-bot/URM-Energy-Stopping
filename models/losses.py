@@ -60,6 +60,7 @@ class HLLossHead(nn.Module):
         self.model = model
         self.loss_fn = globals()[loss_type]
         self.n_sup = model.config.n_sup
+        self.detach_carry = getattr(model.config, "hl_detach_carry", True)
         self.current_step = 0
 
     def forward(
@@ -102,7 +103,11 @@ class HLLossHead(nn.Module):
                     "q_halt_accuracy": (valid & ((q_logits >= 0) == seq_correct)).sum(),
                 }
 
-            return (h.detach(), l.detach()), total_loss, metrics, {}, torch.tensor(True, device=device)
+            # TRM recipe detaches the carry between supervision steps (per-step
+            # backward in train_batch_hl). R8b-e (hl_detach_carry=False) keeps the
+            # graph so the caller can backward once through all n_sup steps.
+            carry_out = (h.detach(), l.detach()) if self.detach_carry else (h, l)
+            return carry_out, total_loss, metrics, {}, torch.tensor(True, device=device)
 
         # --- Eval: run all n_sup supervision steps ---
         N = self.n_sup

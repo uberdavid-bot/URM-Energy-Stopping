@@ -1,0 +1,28 @@
+# R8b-g (OPTIONAL APPENDIX — do NOT run unless the six R8b runs leave budget).
+# Half-width modules (h=92 -> ~141K total, head_dim=23) to hit R4d's param count by WIDTH.
+# FLAG: h=92 < 128 trips the known attention cliff (h=96 was already the low end of
+# the width curve). A NEGATIVE here is AMBIGUOUS (hierarchy-needs-params vs
+# starved-attention) and MUST NOT be used to refute the structure claim — appendix
+# datapoint only, with that caveat. n_sup=4, detach-carry recipe. 80K batches.
+name: urm.urm_hl@HLModel
+loss:
+  name: losses@HLLossHead
+  loss_type: stablemax_cross_entropy
+
+num_layers: 1
+hidden_size: 92
+num_heads: 4
+expansion: 2
+
+attn_dropout: 0.1
+mlp_dropout: 0.1
+
+puzzle_emb_ndim: ${.hidden_size}
+pos_encodings: rope
+
+hl_T: 2
+hl_K: 3
+n_sup: 4
+
+ema: True
+ema_rate: 0.999

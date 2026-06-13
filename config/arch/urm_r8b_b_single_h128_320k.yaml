@@ -1,0 +1,34 @@
+# R8b-b — Single-module h=128, 320K optimizer steps (WIDTH-closest control for R8a).
+# Same gradient-steps confound as R8b-a, anchored to each H/L MODULE's width (h=128)
+# instead of total params. Defends against "it's just 4x updates on the same width."
+# Arch identical to R4d h=128 (~137K params); 320K optimizer steps via epochs x4 =
+# 126360 batches. Decision rule in docs_hypotheses.md R8b-b.
+name: urm.urm_energy@ARCModel
+loss:
+  name: losses@EnergyLossHead
+  loss_type: stablemax_cross_entropy
+  energy_loss_weight: 0.0
+  ranking_margin: 0.1
+
+loops: 8
+num_layers: 1
+hidden_size: 128
+num_heads: 4
+expansion: 2
+
+attn_dropout: 0.1
+mlp_dropout: 0.1
+recurrence_noise: 0.0
+
+puzzle_emb_ndim: ${.hidden_size}
+pos_encodings: rope
+
+energy_threshold: 0.005
+min_steps: 8
+
+refinement: urm
+stopping: qhalt
+ranking: qhalt
+
+ema: True
+ema_rate: 0.999

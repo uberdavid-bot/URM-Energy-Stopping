@@ -1,0 +1,29 @@
+# R8b-c — H/L with n_sup=1 (MECHANISM-OFF / architectural bridge).
+# Cleanest "turn it off" control: H/L module structure but ONE supervision step,
+# no detach-carry deep supervision. Bridges R4d (flat) and R8a (n_sup=4).
+# ~8 block-evals/batch (1 sup step x 8) — much cheaper (~2h), 80K batches.
+# KEY DIAGNOSTIC: if n_sup=1 H/L already beats R4d (21.25%), the H/L SPLIT does the
+# work; if it needs n_sup=4 to pull ahead, the detached-carry deep-supervision RECIPE
+# does. Decision rule in docs_hypotheses.md R8b-c.
+name: urm.urm_hl@HLModel
+loss:
+  name: losses@HLLossHead
+  loss_type: stablemax_cross_entropy
+
+num_layers: 1
+hidden_size: 128
+num_heads: 4
+expansion: 2
+
+attn_dropout: 0.1
+mlp_dropout: 0.1
+
+puzzle_emb_ndim: ${.hidden_size}
+pos_encodings: rope
+
+hl_T: 2
+hl_K: 3
+n_sup: 1
+
+ema: True
+ema_rate: 0.999

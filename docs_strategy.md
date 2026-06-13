@@ -1,21 +1,33 @@
 # Research Strategy
 
 ## Core Research Question
-For discrete abstract reasoning (ARC-AGI), is explicit energy-based refinement (EBT-style MCMC in hidden space) competitive with implicit iterative refinement (URM recurrence), and under what conditions does each approach have advantages?
+What mechanisms let a small shared-backbone transformer iteratively refine its predictions on discrete abstract reasoning (ARC-AGI), and which actually pay off on consumer hardware? The project is a sequence of controlled chapters, each isolating one refinement mechanism on the same backbone:
 
-## Framing
+1. **Implicit vs explicit refinement (energy / MCMC)** — does a learned energy function with explicit gradient descent in hidden space beat implicit URM recurrence? **CLOSED, NEGATIVE.** (R2/R3)
+2. **Width scaling** — with energy ruled out, does the backbone itself have headroom? **Width is the lever; other architectural axes are not.** (R4/R5)
+3. **Attention architecture** — can attention-level changes lift per-step refinement quality at fixed width? **PLANNED, not yet run.** (R6)
+4. **Stochastic latent transitions (GRAM)** — does VAE-style hidden-space noise add useful trajectory diversity? **CLOSED on the flattened single-module arch; redundant with input augmentation. Re-opens once the hierarchy exists.** (R7)
+5. **Hierarchical H/L structure** — does a two-timescale (slow fH / fast fL) hierarchy with the TRM training recipe beat the flat single-module backbone at matched params? **IN PROGRESS, strong early signal.** (R8)
+
+The original headline — energy-vs-recurrence — is now chapter 1 of this arc, a documented sub-thesis that closed negative. Its design philosophy, anti-patterns, and clean negative results are load-bearing for reproducibility and the paper's negative-results narrative, and are preserved in full below and in `docs_hypotheses.md`.
+
+## Framing (chapter 1 — energy, the original sub-thesis)
 URM recurrence is *implicit* energy minimization — shared transformer weights applied repeatedly perform gradient-descent-like updates in hidden space, guided by re-injected input embeddings. Q-halt is a learned stopping detector bolted on top.
 
 EBT-style refinement is *explicit* energy minimization — a learned scalar energy function E(input, hidden) provides gradients directly in hidden space, with energy convergence as a principled stopping criterion.
 
-This project implements both approaches in a shared architecture (same backbone, same embeddings, same lm_head) and compares them with matched compute budgets. The goal is not to prove one is universally better, but to characterize when explicit energy adds value over implicit recurrence for discrete reasoning tasks.
+The project implements both approaches in a shared architecture (same backbone, same embeddings, same lm_head) and compares them at matched compute. The goal was never to prove one universally better, but to characterize when explicit energy adds value over implicit recurrence. **Outcome: it does not, on discrete ARC at this scale** — within-trajectory energy ranking never generalized to cross-input ranking (R2), and a create_graph-trained energy landscape descends monotonically but orthogonally to decoding quality (R3/R3b). See "Resolved Questions" and "Dead Ends" below.
 
-## Current Best Result
-**R2c URM with position-aware energy co-training + dropout (d=1, h=64, exp=2)**: 4.5% pass@1, 79.9% token accuracy, 6.95% exact accuracy (peak at step 6) at 80K steps on 10×10 grids. 37K params, 8 recurrence steps. Q-halt pass@100: 26.0%, pass@1000: 29.2%. Per-step convergence: 67.3% → 79.9% token accuracy step 1→6.
+## Current Best Results
+The project bests are now set by **width scaling (R4/R5)**, not the energy chapter:
+- **Best single-shot (eval exact):** R5a h=192 — **24.64% eval exact** (24.86% peak @ step 7), 301K params, pass@1 29.22%, pass@1000 53.25%. 80K steps.
+- **Best pass@K:** R5c h=160 trained 120K steps — same 211K params as R4e, single-shot barely moves (23.89%) but **pass@1 33.12% / pass@100 55.84% / pass@1000 59.74%** — the biggest ranked-metric jump in the project. Longer training keeps paying in pass@K, not pass@1.
+- **Best single-shot efficiency point:** R4e h=160 — 23.72% eval exact / 48.05% pass@1000 at 211K params, ~2h38m.
+- **In progress:** R8a (H/L hierarchy, ~271K params, param-matched to h=160) — interim at ~15K iters: pass@1 ≈ 0.20, pass@1000 ≈ 0.40, on track to clear the single-module baselines; final checkpoint pending.
 
-Prior baselines: R1h (no dropout, no energy): 3.76% eval exact, 5.2% pass@1. R1i (dropout=0.1, no energy): 5.33% eval exact, 5.2% pass@1. The energy co-training acts as multi-task regularization that improves the backbone even though energy ranking itself fails.
+Width-scaling curve (eval exact, single-shot, 80K steps): h=96 → 15.59%, h=128 → 21.25%, h=160 → 23.72%, h=192 → 24.64%. Decelerating but monotonic; loops>8 is a trap at every width.
 
-Original baseline without deep supervision: R1-full URM (h=128, exp=4, depth=2) achieved 25.3% pass@1 / 85.9% token accuracy but with a completely flat per-step curve (0.6% variation). That model was 15× larger (530K params) and converged in 1 step.
+**Historical baselines (subordinate, energy chapter / pre-deep-supervision).** R2c URM with position-aware energy co-training (d=1, h=64): 6.95% eval exact, the best of the h=64 energy runs — energy co-training acted as capacity-starvation regularization that did NOT survive scaling (R2c-h96 *lags* its baseline by −3.81pp). R1h (no dropout): 3.76%; R1i (dropout=0.1): 5.33%. The pre-deep-supervision R1-full URM (h=128/exp=4/depth=2, 530K params) hit 25.3% pass@1 / 85.9% token acc but with a completely flat per-step curve (0.6% variation) — it converged in 1 step and had no refinement to study.
 
 ## Experiment Sequence
 
@@ -42,8 +54,8 @@ Co-trained energy head alongside URM using trajectory ranking loss. First-order 
 ### Phase 2.5: Energy Reranking + Stopping (R2.5) — BLOCKED
 Energy reranking cannot beat Q-halt with current training signal. The R2 series gate for R2.5 was not met. R2.5 as originally designed (eval-only comparison) was partially done via `scripts/eval_energy_ranking.py` on R2b — confirmed failure at all K values.
 
-### Phase 3: MCMC Refinement (R3) — CONDITIONAL ON R2.5
-Now that the energy landscape has validated structure, test whether its gradients can drive refinement.
+### Phase 3: MCMC Refinement (R3) — COMPLETE, FAILED
+Bypassed the blocked R2.5 gate (energy ranking) and tested MCMC refinement directly, since R3 trains the energy head *with MCMC in the loop* (a different training distribution than R2's trajectory ranking). R3 (step_size=0.01) was a no-op (~150× too small a perturbation vs URM step magnitude); R3b (step_size=0.1) gave a meaningful perturbation but mcmc_improvement ≈ 0 — see Phase 3b. The original plan below is preserved for the design rationale.
 
 Trade off URM steps for MCMC steps: M URM + K MCMC at matched total compute (M+K = N). Start with M = N-2 (most URM, little MCMC) and decrease M.
 
@@ -55,8 +67,27 @@ This is where second-order gradient tricks become relevant:
 
 Success criterion: mcmc_improvement > 0 (refined predictions better than unrefined at same checkpoint). Hybrid accuracy > pure URM accuracy at matched total steps.
 
-### Phase 3b: Pure EBT Ablation (R3b) — OPTIONAL
-Pure EBT (all MCMC, no URM steps) only if R3 shows MCMC refinement works. Use 1 URM step as initialization (counted in total budget) since cold start from input_embeddings is extremely unlikely to work on discrete ARC grids. This is an ablation for the paper, not a primary experiment.
+### Phase 3b: Pure EBT Ablation (R3b) — COMPLETE, FAILED
+Ran hybrid 5 URM + 3 MCMC at meaningful magnitude (step_size=0.1). Energy landscape descends monotonically at every eval but **orthogonally to decoding quality**: mcmc_improvement = −0.02% (oscillating around zero across 15 evals), and the backbone pays −2.94pp vs R1-h96 for the second-order signal. Combined with R3 (step_size=0.01, no-op) and R3-diag (Q-halt-as-energy goes adversarial), this closes the energy/MCMC chapter: explicit hidden-space energy refinement does not beat implicit URM recurrence on discrete ARC at this scale.
+
+### Phase 4: Backbone Architecture Probes — Width Scaling (R4/R5) — COMPLETE
+With energy ruled out, tested whether the URM backbone itself had headroom. **Width was the only lever that worked.**
+- **R4a registers (skipped), R4b XSA (neutral), R4c/R5b loops=16 (harmful at every width — slow relaxation to worse fixed points), R4f heavier regularization (no eval gain).**
+- **R4d→R4e→R5a width sweep**: h=128 21.25% → h=160 23.72% → h=192 24.64% eval exact. Decelerating (3.14pp/doubling → 0.73pp/sub-doubling) but monotonic. Single-shot saturates ~h=160–192 / ~24–25% at 80K steps.
+- **R5c longer training (120K @ h=160)**: single-shot saturates but pass@K keeps climbing to pass@1000 59.74% — productive memorization that surfaces through voting.
+- Key reframe: R4c retired the "oscillation" failure-mode diagnosis (the 0.003 delta-norm threshold was ~30× too tight; hidden states slowly relax to wrong basins, they don't cycle). Wider models have *larger* step-8 delta norms but better accuracy.
+
+### Phase 5: Attention Architecture Sweep (R6) — PLANNED, NOT YET RUN
+Eight single-knob attention variants at h=128 (sink logits, learnable temperature, registers, head-count {2,8,16}, partial RoPE, GQA). Configs and field implementations are committed; no run executed — GRAM (R7) and the hierarchy (R8) took priority. See `docs_hypotheses.md` R6 stub. Do not infer outcomes.
+
+### Phase 6: Stochastic Latent Transitions — GRAM (R7) — COMPLETE on flattened arch, NEGATIVE
+VAE-style prior/posterior perturbation of hidden states (GRAM; Generative Recursive Reasoning, Gao et al. 2025). Progressed through a posterior-leak fix saga (R7a one-pass leak → R7b two-pass leak → R7c k=16 per-example bottleneck closes it → R7c2 confirms posterior can learn) to two clean negatives:
+- **Per-step noise taxes accuracy** (R7c2 anti-refinement −20.85pp; R7d delta-norm-calibrated σ still −9.42pp — and R7d's σ scheme was *non-GRAM* anyway).
+- **Terminal-only GRAM** (R7e, GRAM-faithful learned σ_θ at the converged state): generates diverse hidden-space samples but they are **redundant with and inferior to input augmentation** for pass@K (R7e-eval: ARM C cross never beats augmentation-only ARM A at any N). The GRAM paper's own Table 3b ablations predict this on single-target benchmarks.
+- **Scope caveat**: this closes *flattened* GRAM (single-module, no slow carry to buffer the noise), not GRAM proper. GRAM assumes the two-timescale hierarchy R7 lacked — which motivates R8.
+
+### Phase 7: Hierarchical H/L Structure (R8) — IN PROGRESS
+Restores the HRM/GRAM two-timescale hierarchy (separate-param fL/fH modules, one decode per supervision step, detach-between-steps TRM training recipe) that R4d's flat single-module backbone only approximated. **R8a** (deterministic, ~271K params, param-matched to h=160): interim at ~15K iters pass@1 ≈ 0.20 / pass@1000 ≈ 0.40, on track to clear R4d/R4e; final checkpoint pending. If it clears the bar → ablations (half-width modules, lower Nsup) then **R8c retests terminal GRAM noise on the real hierarchy** — reopening Phase 6 in GRAM's native setting.
 
 ## Dead Ends (from prior experiments)
 - **Contrastive loss as sole energy training signal**: energy collapse to trivial solution (Exp 1). Trajectory ranking subsumes contrastive and doesn't collapse.
@@ -67,6 +98,9 @@ Pure EBT (all MCMC, no URM steps) only if R3 shows MCMC refinement works. Use 1 
 - **Sequential training (freeze URM, then train energy)**: quality spread only exists during URM learning. Co-training is required.
 - **Trajectory ranking for cross-input energy verification** (R2/R2b/R2c): Within-trajectory ordering doesn't transfer to cross-input ranking. Energy head memorizes puzzle-specific patterns. More capacity (position-aware MLP) makes eval Spearman worse, not better.
 - **Mean pooling energy head** (R2/R2b): destroys spatial information. But position-aware heads (R2c) didn't fix ranking either — the problem is the training signal, not the architecture.
+- **Energy-gradient MCMC refinement** (R3/R3b): a create_graph-trained energy landscape descends monotonically but orthogonally to decoding quality; mcmc_improvement ≈ 0 and the backbone pays for the second-order signal. Q-halt-as-energy (R3-diag) goes adversarial. Explicit energy refinement does not beat implicit URM recurrence on discrete ARC at this scale.
+- **loops>8 (extended refinement)** (R4c/R5b): polishes toward worse fixed points at every width tested — slow relaxation to wrong basins, not limit cycles. Stay in loops=[6,10].
+- **Stochastic latent transitions on the flattened backbone** (R7a–R7e): per-step noise taxes accuracy; terminal-only GRAM is redundant with input augmentation for pass@K. Closed on the single-module arch; re-opens only with the hierarchy (R8c). Energy/GRAM-style hidden-space diversity loses to input-space augmentation here.
 
 ## Key Architectural Decisions
 - **Energy in hidden space**: E(input_embeddings, hidden) where both are [B, seq_len, hidden_dim]. No soft-embedding bridge.
@@ -75,9 +109,15 @@ Pure EBT (all MCMC, no URM steps) only if R3 shows MCMC refinement works. Use 1 
 - **Matched compute comparison**: always compare with equal total steps, never "free" extra compute.
 - **Co-train energy head with URM**: energy head sees diverse trajectories while URM is still learning.
 
-## Open Questions
-- **Can MCMC (R3) force generalizable energy features?** MCMC generates diverse hidden states beyond fixed URM trajectories. This changes the energy head's training distribution. The energy gradient cosine similarity is weakly negative on train (-0.10), suggesting some directional signal exists.
-- **Is cross-puzzle contrastive training needed?** Trajectory ranking only teaches within-puzzle ordering. A loss that compares hidden states *across* different puzzles might force the energy head to learn abstract quality features.
-- **Can energy co-training be improved as a regularizer?** R2c accidentally discovered that energy co-training improves backbone quality (6.95% vs 5.33% eval exact). Can this be amplified — e.g., higher energy_loss_weight, different energy head architectures optimized for regularization rather than ranking?
-- **Is Q-halt fundamentally better than energy for verification?** Q-halt is trained per-sample (binary: is this exact sequence correct?) while energy is trained per-trajectory (ranking: which step is better?). Q-halt's per-sample signal may simply be more informative.
-- **Should the energy head have separate parameters from backbone?** Shared backbone means the energy head sees features optimized for reconstruction, not verification. A dedicated verification network might learn different features.
+## Resolved Questions (energy chapter — answered, mostly negative)
+- **Can MCMC (R3) force generalizable energy features?** **NO** (R3/R3b). A create_graph-trained energy head learns a monotonically descending landscape, but the descent direction is orthogonal to lm_head decoding quality — mcmc_improvement ≈ 0 at step_size=0.01 (no-op) and 0.1 (meaningful magnitude, oscillates around zero). The energy surface and reconstruction-quality surface are different functions of hidden states.
+- **Is cross-puzzle contrastive training needed / does it help?** **Tested and it fails as implemented** (R2i-h96). Cross-trajectory ranking removes the step-index shortcut structurally but anti-aligns with eval (eval Spearman +0.118) because `_sample_batch` fills each training batch with augmentations of ONE puzzle — train (within-puzzle) ≠ eval (cross-puzzle) distribution. A genuine cross-puzzle signal requires re-plumbing the dataloader; open as a *data-pipeline* question, dead as an energy-head fix.
+- **Can energy co-training be improved as a regularizer?** **NO at scale** (R2c-h96). The h=64 backbone gain (6.95% vs 5.33%) was a capacity-starvation crutch; at h=96 the same energy loss *lags* the plain baseline by −3.81pp (train exact also drops — it consumes capacity, not overfit budget). A1/A2/A3 nailed the h=64 mechanism (structured multi-task regularization, inverse-U peaked at elw≈0.1–0.2), but it does not survive width.
+- **Is Q-halt fundamentally better than energy for verification?** **Effectively yes** (R2/R2b/R2c, R3-diag). Energy reranking never beat Q-halt at any K; Q-halt is well-calibrated (88% of wrong predictions correctly don't fire). Q-halt's per-sample signal is more informative than per-trajectory ranking. Ranking noise (R2g) produced the first meaningful negative eval Spearman (−0.227) but still well below Q-halt.
+- **Should the energy head have separate parameters from backbone?** Partially answered (A3): detaching hidden states before the energy head gives *better* eval Spearman (−0.264 vs coupled −0.069) — coupling drags the head toward puzzle-specific backbone features — but still not discriminative enough to make energy pass@K positive. A fully separate verification network was not built; the energy line closed before it became worth the cost.
+
+## Open Questions (current arc)
+- **Does the H/L hierarchy beat the flat backbone at matched params?** R8a in progress; interim signal strong. The null is "width is the only lever and the hierarchy just spends 2× params on a structural prior ARC-10×10 doesn't need."
+- **Does terminal GRAM noise help once a real two-timescale carry exists?** R7 closed it only on the flattened arch. R8c (post-R8a) is the native-setting retest.
+- **Can a better ranker push pass@1 past the ~24–25% single-shot ceiling?** R5c showed pass@K keeps climbing with longer training while Q-halt accuracy *drops* (83% → 80%) — so the pass@K gain is a richer top-1 distribution, not better ranking. An augmentation-aware or longer-training-calibrated ranker might convert more of that into pass@1.
+- **Is there any cheap single-shot lever left below h≈160?** Width (decelerating), attention variants (R6, untested), and hierarchy (R8) are the remaining candidates.

@@ -27,7 +27,7 @@ URM mode, batch 512, 10×10. The h=64/h=128-est rows are legacy R1-scale numbers
 | R4d d=1, h=128, exp=2 (137K params) | — | **2h 05m** (measured) |
 | R4e d=1, h=160, exp=2 (211K params) | — | **2h 38m** (measured) |
 | R5a d=1, h=192, exp=2 (301K params) | — | **3h 03m** (measured) |
-| R8a H/L h=128 (271K params, 4× optimizer steps) | ~3.3 it/s | **~6–7h** (4× the optimizer steps of an 80K-batch run) |
+| R8a H/L h=128 (271K params, 4× optimizer steps) | **3.27 it/s** | **6h 47m** (measured; 4× the optimizer steps of an 80K-batch run) |
 
 Note R8a runs 4 supervision steps × (6 fL + 2 fH) = 32 block evals per batch with a backward+optimizer step per supervision step, hence the lower it/s and ~4× wall-clock vs a same-width single-module run. EBT/hybrid modes with create_graph=True (R3/R3b) were substantially slower again (R3b: ~12h at h=96).
 

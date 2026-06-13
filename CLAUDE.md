@@ -30,37 +30,40 @@ Do not assume a single grep caught everything.
 # Project Identity
 
 ## What We're Building
-**Implicit vs Explicit Iterative Refinement for ARC-AGI**: a controlled comparison of URM recurrence (implicit energy minimization via shared-weight transformer passes) against EBT-style MCMC (explicit energy minimization via gradient descent on a learned energy function) for abstract reasoning.
+**Iterative refinement mechanisms for ARC-AGI on a shared transformer backbone** — a sequence of controlled chapters, each isolating one mechanism for iteratively improving predictions on discrete abstract reasoning. The original sub-thesis (chapter 1) was *implicit vs explicit* refinement: URM recurrence (implicit energy minimization via shared-weight transformer passes) vs EBT-style MCMC (explicit energy minimization via gradient descent on a learned energy function). That chapter closed **negative** (R2/R3). The study then broadened to backbone width scaling (R4/R5 — width is the lever), stochastic latent transitions (R7 GRAM — closed on the flattened arch), and now hierarchical H/L structure (R8 — in progress). The energy framing remains a documented, load-bearing sub-thesis, not the current headline.
 
 The current project codebase is located at: https://github.com/uberdavid-bot/URM-Energy-Stopping
 
 ## One-Line Summary
-On discrete abstract reasoning tasks, does explicit energy minimization (MCMC in hidden space) offer measurable advantages over implicit iterative refinement (recurrent transformer passes), and under what conditions?
+On discrete abstract reasoning, which iterative-refinement mechanisms on a shared transformer backbone actually improve predictions on consumer hardware — and which (explicit energy/MCMC, stochastic latent noise) turn out redundant with simpler levers (width, input augmentation)?
 
 ## Research Goal
-Characterize the tradeoffs between implicit and explicit iterative refinement for ARC-AGI puzzle solving using a shared transformer backbone. URM recurrence and EBT-style MCMC are two mechanisms for iteratively improving predictions — this project determines when each has advantages and whether they are complementary or redundant.
+Characterize, mechanism by mechanism, what helps a small shared-backbone transformer iteratively refine ARC-AGI predictions. Each chapter isolates one mechanism on the same backbone and reports a clean result (positive or negative):
+1. **Explicit vs implicit refinement (energy/MCMC)** — does a learned energy function with MCMC in hidden space beat URM recurrence at matched compute? **Closed, negative** (R2/R3): within-trajectory energy ranking never generalized cross-input; a create_graph-trained landscape descends orthogonally to decoding quality.
+2. **Width scaling** — with energy ruled out, does the backbone have headroom? **Yes, and it is the only working architectural lever** (R4/R5).
+3. **Attention architecture** — can attention-level changes lift per-step refinement at fixed width? **Planned, not yet run** (R6).
+4. **Stochastic latent transitions (GRAM)** — does VAE-style hidden-space noise add useful diversity? **Closed on the flattened single-module arch — redundant with input augmentation** (R7); reopens with the hierarchy.
+5. **Hierarchical H/L structure** — does a two-timescale slow/fast hierarchy with the TRM recipe beat the flat backbone at matched params? **In progress, strong early signal** (R8).
 
-The specific hypotheses under test:
-1. **Explicit vs implicit refinement**: Given matched compute (N total steps), how does URM recurrence compare to MCMC gradient descent in hidden space?
-2. **Energy reranking**: Does a learned energy function E(input, hidden) provide a better confidence signal for pass@K reranking than Q-halt?
-3. **Energy-based stopping**: Is energy convergence a more principled stopping criterion than Q-halt, particularly for adaptive compute allocation?
-4. **Complementarity**: Can MCMC refinement improve predictions beyond what URM recurrence achieves when used as a second stage (hybrid architecture)?
+Secondary energy-specific questions from chapter 1 (answered, mostly negative): energy reranking vs Q-halt for pass@K (Q-halt wins), energy convergence vs Q-halt for stopping, and MCMC-as-second-stage complementarity (no improvement). See `docs_hypotheses.md` and `docs_strategy.md`.
 
 ## Hardware Environment
 Single NVIDIA RTX 3090 (24GB VRAM), home lab. All experiments must fit in this envelope. Training budget: 80K steps per experiment (constant LR after 100-step warmup). Second-order gradients (create_graph=True) are tractable at this model scale. Current baseline: depth=1, h=64, exp=2, ~35K params, 10×10 grids, ~7 it/s, ~5.8GB VRAM.
 
 ## Success Criteria
-- **Minimum**: Clear characterization of when explicit energy helps vs. when implicit recurrence is sufficient. Energy reranking improves pass@K over Q-halt on matched architecture.
-- **Target**: Hybrid architecture (M URM + K MCMC steps) outperforms pure URM at matched total compute.
-- **Stretch**: Pure EBT (MCMC from input_embeddings, no URM steps) achieves non-trivial accuracy on ARC, demonstrating that energy gradients alone can drive abstract reasoning.
-- **Publishable result**: Controlled ablation comparing implicit vs explicit iterative refinement on discrete reasoning, with analysis of why each succeeds or fails, reproducible on consumer hardware.
+- **Minimum (MET)**: Clear characterization of which refinement mechanisms help vs. when plain recurrence is sufficient. The energy chapter delivered a clean negative (energy reranking does NOT beat Q-halt; MCMC does not beat URM recurrence), which is itself a publishable result.
+- **Width result (MET)**: A monotonic width-scaling curve (h=96→192, 15.59%→24.64% eval exact) establishing width as the effective lever and ruling out loops/attention-variant/regularization shortcuts at this scale.
+- **Hierarchy target (IN PROGRESS)**: H/L two-timescale structure (R8) beats the param-matched flat single-module backbone (R4e h=160, 23.72%) — early signal strong, final pending.
+- **Stretch (energy chapter, NOT MET — documented negative)**: Pure EBT / energy gradients alone driving abstract reasoning. Did not work; preserved as a negative result.
+- **Publishable result**: Controlled, reproducible-on-consumer-hardware ablation across refinement mechanisms (implicit recurrence, explicit energy/MCMC, stochastic latent noise, width, hierarchy) on discrete reasoning, with analysis of why each succeeds or fails. The negative chapters (energy, GRAM-on-flat) are first-class.
 
 ## Design Philosophy
-- **Shared backbone, isolated mechanism.** URM mode and EBT mode use the same transformer layers, embeddings, lm_head, and energy head. The only difference is the refinement step: transformer pass vs energy gradient step. This isolates the comparison.
-- **MCMC in hidden space.** Energy gradients operate on transformer hidden states directly — not soft-embedding space. The energy head and lm_head both expect hidden states; don't introduce distribution mismatches.
-- **Train and test the same way.** MCMC at inference requires create_graph=True during training. No detaching between MCMC steps during training.
-- **Right-size the model so it struggles.** The model must need most of its step budget to converge. If it plateaus in 1-2 steps, refinement has no room to help.
-- **Iterate fast at small scale.** 10×10 grids, ~35K params, 80K steps per experiment.
+Two durable principles govern every chapter; the next two are energy-chapter (R2/R3) principles, kept because the MCMC scaffolding still exists in `urm_energy.py` and the design is load-bearing for the negative-results narrative:
+- **Shared backbone, isolated mechanism.** Every mechanism (URM recurrence, EBT MCMC, GRAM noise, H/L hierarchy) reuses the same transformer layers, embeddings, lm_head, and (where relevant) energy head. Only the refinement step changes. This isolates each comparison and is the throughline of the whole project, not just the energy chapter.
+- **Right-size the model so it struggles.** The model must need most of its step budget to converge. If it plateaus in 1-2 steps, refinement has no room to help. (This is what motivated R1's scale search and deep supervision.)
+- **Iterate fast at small scale.** 10×10 grids, ~35K–300K params, 80K steps per experiment.
+- *(Energy chapter — completed)* **MCMC in hidden space.** Energy gradients operate on transformer hidden states directly — not soft-embedding space. The energy head and lm_head both expect hidden states; don't introduce distribution mismatches. Still enforced wherever EBT/hybrid mode runs.
+- *(Energy chapter — completed)* **Train and test the same way.** MCMC at inference requires create_graph=True during training. No detaching between MCMC steps during training.
 
 ## Researcher Context
 Solo research project by David Colmenares (CMU Robotics PhD, Research Scientist at Meta). Running overnight experiments on a home 3090. The agent should optimize for autonomous reliability over cleverness. When in doubt, run the simpler experiment.
@@ -74,7 +77,7 @@ Solo research project by David Colmenares (CMU Robotics PhD, Research Scientist 
 - `docs_strategy.md` — Research direction, phasing, key decisions
 - `docs_architecture.md` — System design: URM mode, EBT mode, shared components
 - `docs_constraints.md` — Hardware limits, known failures, anti-patterns
-- `docs_hypotheses.md` — Experiment log (R1-R4 series)
+- `docs_hypotheses.md` — Experiment log (R1–R8 series)
 
 ## Critical Implementation Notes
 
@@ -95,12 +98,13 @@ The codebase has been streamlined to only the active experiment pipeline:
 - **Deleted losses**: `models/dsm_loss.py`, `ACTLossHead` — DSM was unnecessary; contrastive-only caused energy collapse; ACTLossHead was the old carry-based loss head. Note: `models/trajectory_loss.py` was re-created for R2 (trajectory ranking loss for energy head co-training).
 - **Deleted carry infrastructure**: `ModelCarry` dataclass, `ARCBackbone.forward()`, `ARCBackbone.empty_carry()`, `ARCBackbone.reset_carry()`, `ARCModel.forward()`, `ARCModel.initial_carry()`, per-sample halting logic. Replaced by `forward_trajectory()`.
 - **MLP rounding fix**: `_find_multiple` granularity changed from 256 to 8 in `models/layers.py` to allow smooth capacity scaling at small model sizes (at h=64/exp=2, inter=88 instead of 256).
-- **Active configs** (current: R4/R5 width series, R7 GRAM):
+- **Active configs** (current: R4/R5 width series, R7 GRAM, R8 hierarchy):
   - Baselines + energy: `urm_r1_h96_baseline.yaml`, `urm_r2c_h96_pos_mlp.yaml`, `urm_r2g_h96_ranking_noise.yaml`, `urm_r2i_h96_cross_traj.yaml`, `urm_r3_hybrid_h96.yaml`, `urm_r3b_hybrid_h96.yaml`
   - Backbone probes at h=96: `urm_r4a_registers_h96.yaml`, `urm_r4b_xsa_h96.yaml`, `urm_r4c_loops16_h96.yaml`
   - Width sweep (best-performing axis): `urm_r4d_h128.yaml`, `urm_r4e_h160.yaml`, `urm_r4f_h128_regularized.yaml`, `urm_r5a_h192.yaml`, `urm_r5b_h128_loops16.yaml`, `urm_r5c_h160_long.yaml`
   - Attention architecture sweep at h=128: `urm_r6a_sink_h128.yaml`, `urm_r6b_temperature_h128.yaml`, `urm_r6c_registers_h128.yaml`, `urm_r6d_heads8_h128.yaml`, `urm_r6e_heads16_h128.yaml`, `urm_r6f_heads2_h128.yaml`, `urm_r6g_partial_rope_h128.yaml`, `urm_r6h_gqa_h128.yaml`
-  - GRAM stochastic latent transitions: `urm_r7a_gram_h128.yaml` (leaked — documented negative), `urm_r7b_gram_predecode_h128.yaml` (two-pass leak — documented negative), `urm_r7c_gram_bottleneck_h128.yaml` (KL collapsed — documented), `urm_r7c2_gram_nodetach_warmup_h128.yaml` (anti-refining — documented negative), `urm_r7d_gram_deltacal_h128.yaml` (delta-norm σ — documented negative, α sweep: `urm_r7d_a01_gram_deltacal_h128.yaml`, `urm_r7d_a03_gram_deltacal_h128.yaml`), `urm_r7e_gram_cleandecode_h128.yaml` (GRAM-faithful clean decode, fixes R7d structural bugs)
+  - GRAM stochastic latent transitions: `urm_r7a_gram_h128.yaml` (leaked — documented negative), `urm_r7b_gram_predecode_h128.yaml` (two-pass leak — documented negative), `urm_r7c_gram_bottleneck_h128.yaml` (KL collapsed — documented), `urm_r7c2_gram_nodetach_warmup_h128.yaml` (anti-refining — documented negative), `urm_r7d_gram_deltacal_h128.yaml` (delta-norm σ — documented negative, α sweep: `urm_r7d_a01_gram_deltacal_h128.yaml`, `urm_r7d_a03_gram_deltacal_h128.yaml`), `urm_r7e_gram_cleandecode_h128.yaml` (terminal-only learned σ_θ — GRAM-faithful *per supervision-step* decode, drops R7d's non-GRAM delta-norm σ; documented negative). **Nuance:** R7e's terminal decode is GRAM-faithful, but the entire R7 series ran GRAM on a FLATTENED single-component backbone with no slow high-level carry to buffer the noise. R7's "redundant with augmentation" verdict is therefore a verdict on flattened GRAM; R8 restores the H/L hierarchy GRAM assumes, and a future R8c retests terminal noise in that native setting.
+  - Hierarchical H/L (R8): `urm_r8a_hl_h128.yaml` (separate-param fL/fH at h=128, one decode per supervision step, detach-between-steps TRM recipe; ~271K params; deterministic, in progress)
   - Legacy h=64: `urm_r1i_dropout.yaml`, `urm_r2_trajectory.yaml`, `urm_r2b_trajectory_dropout.yaml`, `urm_r2c_pos_mlp.yaml`, `ablation_a1/a2/a3/a4` variants
   - Legacy base: `urm_qhalt.yaml`, `ebt_energy.yaml`
 - **Active scripts**: `scripts/train_r4_backbone_experiments.sh` (R4b + R4c), `scripts/train_r4d_width_sweep.sh` (R4d/e/f), `scripts/train_r5_scale_sweep.sh` (R5a/b/c), `scripts/train_r6_attention_sweep.sh` (R6a-h), `scripts/analyze_failure_modes.py` (failure bucketing diagnostic), `scripts/eval_qhalt_mcmc.py` (R3-diag), `scripts/eval_energy_ranking.py` (energy ranking comparison), plus legacy per-experiment scripts.
@@ -186,6 +190,8 @@ The N-augmentation loop lives OUTSIDE the model — the dataset provides 1000 au
 **Best single-shot (peak eval exact): R5a h=192** — 301K params, eval exact 24.64% (peak 24.86% @ step 7), pass@1000 53.25%. `config/arch/urm_r5a_h192.yaml`. Width-scaling returns are decelerating (0.73pp/sub-doubling here); h=256 would likely gain <0.5pp more.
 
 **Best pass@K: R5c h=160 trained 120K steps** (vs 80K for R4e) — same 211K params, single-shot barely changes (23.89%) but **pass@1 33.12% / pass@100 55.84% / pass@1000 59.74%** — biggest ranked-metric jump in the project. Train/eval ratio widens 2.37× → 2.63×. `config/arch/urm_r5c_h160_long.yaml`, 1.5× training via CLI epochs=47385 + eval_interval=3159.
+
+**In-progress hierarchical variant: R8a H/L** — separate-param fL/fH modules at h=128 (one decode per supervision step, detach-between-steps TRM recipe), **~271K params** (param-matched between R4e h=160 and R5a h=192), ~4× optimizer steps / ~6–7h on 3090. `config/arch/urm_r8a_hl_h128.yaml`. **Interim at ~15K iters: pass@1 ≈ 0.20, pass@1000 ≈ 0.40** — on track to clear R4d/R4e, but NOT yet crowned: the go/no-go call is deferred to the final checkpoint per the pre-committed decision rule (step-4 eval exact vs R4d 21.25% / R4e 23.72%). See `docs_hypotheses.md` R8a.
 
 **Width scaling curve (eval exact, single-shot, 80K steps)**: h=96 → 15.59%, h=128 → 21.25%, h=160 → 23.72%, h=192 → 24.64%. Decelerating but monotonic. pass@1000 scales faster than pass@1: h=96 40.91% → h=192 53.25%.
 

@@ -1456,10 +1456,29 @@ Run name: `R8a-hl-det-h128-<date>`
 
 **Verified:** tests in `tests/test_hl_model.py`; smoke test `scripts/smoke_r8a.py` (200 batches: loss decrease, fL+fH grad norms, VRAM, throughput).
 
-### R8a result — INTERIM (run in progress, early checkpoint)
+### R8a result — POSITIVE (final, 80K batches / 320K optimizer steps)
 
-**⚠️ INTERIM — do not treat as final.** Numbers below are from an **early checkpoint at ~15K iterations** while the full ~320K-optimizer-step run is still training. The per-supervision-step curve (`step_{1..4}_exact_accuracy`) and final headline metric are TBD pending run completion.
+**The hierarchy beats every single-module baseline on single-shot AND pass@K.** 271K params. Run `R8a-hl-det-h128-260612` (wandb `tcm2k9fc`). Runtime 6h 47m at 3.27 it/s.
 
-At ~15K iterations: **pass@1 ≈ 0.20, pass@1000 ≈ 0.40.**
+**Eval per-supervision-step exact (4 decodes; "step" = supervision step, not recurrence step):**
 
-**Read against the pre-committed decision rule** (step-4 eval exact vs R4d 21.25% and R4e 23.72%, approx param-matched): the early signal is strong and on track to clear both single-module baselines — pass@1 ≈ 0.20 this early, before the model has seen most of its training budget, is comparable to where the width-scaled single-module runs landed at their *final* checkpoints. But the go/no-go call (beat both → ablations + R8c terminal noise; lose to both by >2pp → hierarchy negative; in between → param-confounded) is **deferred to the final checkpoint**. Do not score the decision rule on this interim point.
+| Sup step | Token Acc | Exact Acc | Delta Norm |
+|----------|-----------|-----------|------------|
+| 1 | 89.07% | 24.08% | — |
+| 2 | 89.49% | **26.09%** | 3.66 |
+| 3 | 89.32% | 25.90% | 1.54 |
+| 4 (headline) | 89.12% | **25.40%** | 0.82 |
+
+Train exact (per sup step): 47.46% → 62.30% → 64.26% → **66.41%**. Train/eval ratio **2.61×**. q_halt_accuracy 80.1%, qhalt_stop_accuracy 26.06% at qhalt_stop_step 2.87.
+
+**pass@K (Q-halt):** pass@1 **32.47%**, pass@2 38.31%, pass@5 49.35%, pass@10 51.30%, pass@100 61.04%, **pass@1000 65.58%**. maj@1000 33.77%. Energy pass@100 25.32% / pass@1000 36.36% (energy head is not co-trained in H/L mode — reported for parity only).
+
+**Decision-rule scorecard (pre-committed: step-4 eval exact vs R4d 21.25% and R4e 23.72%, approx param-matched):**
+- ✅ **Beats both.** Step-4 eval exact 25.40% = **+4.15pp over R4d**, **+1.68pp over R4e**. Peak (step 2) 26.09% = +2.37pp over R4e.
+- ✅ Beats the *larger* single-module R5a h=192 (301K params) on single-shot too: 25.40%/26.09% vs R5a's 24.64%/24.86%. So the win is not just "more params than R4e" — R8a (271K) edges out the 301K flat model.
+- ✅ **New project-best pass@1000: 65.58%** (prior best R5c h=160@120K = 59.74%). pass@1 32.47% is the best among 80K-budget runs (R5c's 33.12% used 120K, 1.5× training).
+- → Per the rule, **proceed to ablations** (half-width modules, lower Nsup) **then R8c terminal GRAM noise on the real hierarchy.**
+
+**Compute caveat (honest framing).** R8a uses the same number of BATCHES as an 80K run but **4× the optimizer steps (320K)** and ~2.5× the wall-clock (6h47m vs R4e's 2h38m), because it backprops per supervision step. So R8a is param-ish-matched (271K, between R4e 211K and R5a 301K) but NOT optimizer-step- or wall-clock-matched. The key control that isolates the hierarchy from "just more training": **R5c showed longer training (120K) lifts pass@K but NOT single-shot** (R5c single-shot stayed at 23.89%, flat vs R4e). R8a lifts single-shot to 25.40% AND pass@1000 to 65.58% — the single-shot lift is the thing extra training alone does not buy, which is evidence the H/L slow/fast split is contributing structure, not just more gradient steps. A fully compute-matched comparison (single-module h=160/h=192 trained to 320K optimizer steps) is the cleanest next control if the ablations leave ambiguity.
+
+**Verdict on the null hypothesis** ("width is the only lever; the hierarchy spends params on a structural prior ARC-10×10 doesn't need; detached carry forfeits full-trajectory credit assignment"): **rejected at this scale.** The detach-between-supervision-steps TRM recipe did not forfeit accuracy — it produced the best single-shot and pass@K numbers in the project. The per-supervision-step curve peaks at step 2 and holds (24.08 → 26.09 → 25.90 → 25.40), i.e. the carried-detached state keeps improving across supervision steps rather than collapsing.

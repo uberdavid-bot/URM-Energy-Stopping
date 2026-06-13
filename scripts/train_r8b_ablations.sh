@@ -64,7 +64,7 @@ run_experiment() {
     echo "=== start: $(date)"
     echo "=============================================================="
 
-    if pgrep -f "pretrain.py" > /dev/null; then
+    if pgrep -f "torchrun.*pretrain" > /dev/null; then
         echo "ERROR: pretrain.py already running. Skipping ${run_name}."
         $CONDA_RUN python scripts/r8b_summarize.py "$run_name" "$arch" "SKIPPED_BUSY" || true
         return 1
@@ -103,20 +103,20 @@ echo "### summary TSV: results/r8b_summary.tsv"
 echo "###############################################################"
 
 # ---- R8b-a: single h=192, 320K opt steps, 2 SEEDS (headline-defending) -------
-run_experiment "R8b-a-h192-320k-s0-${DATE}" urm_r8b_a_single_h192_320k 126360 8424 "seed=0"
-run_experiment "R8b-a-h192-320k-s1-${DATE}" urm_r8b_a_single_h192_320k 126360 8424 "seed=1"
+run_experiment "R8b-a-h192-320k-s0-${DATE}" urm_r8b_a_single_h192_320k 126360 8424 "+seed=0"
+run_experiment "R8b-a-h192-320k-s1-${DATE}" urm_r8b_a_single_h192_320k 126360 8424 "+seed=1"
 
 # ---- R8b-b: single h=128, 320K opt steps -------------------------------------
-run_experiment "R8b-b-h128-320k-${DATE}" urm_r8b_b_single_h128_320k 126360 8424 "seed=0"
+run_experiment "R8b-b-h128-320k-${DATE}" urm_r8b_b_single_h128_320k 126360 8424 "+seed=0"
 
 # ---- R8b-c: H/L Nsup=1 (mechanism-off, cheapest, key diagnostic) -------------
-run_experiment "R8b-c-hl-nsup1-${DATE}" urm_r8b_c_hl_nsup1 31590 2106 "seed=0"
+run_experiment "R8b-c-hl-nsup1-${DATE}" urm_r8b_c_hl_nsup1 31590 2106 "+seed=0"
 
 # ---- R8b-d: H/L Nsup=2 (sweep midpoint) --------------------------------------
-run_experiment "R8b-d-hl-nsup2-${DATE}" urm_r8b_d_hl_nsup2 31590 2106 "seed=0"
+run_experiment "R8b-d-hl-nsup2-${DATE}" urm_r8b_d_hl_nsup2 31590 2106 "+seed=0"
 
 # ---- R8b-e: H/L Nsup=4 undetached carry (VRAM watch; 256 fallback on OOM) -----
-run_experiment "R8b-e-hl-undetached-${DATE}" urm_r8b_e_hl_undetached 31590 2106 "seed=0"
+run_experiment "R8b-e-hl-undetached-${DATE}" urm_r8b_e_hl_undetached 31590 2106 "+seed=0"
 if [ $? -ne 0 ]; then
     echo "=== R8b-e failed at batch 512 (likely OOM on the 32-eval graph). Retrying at batch 256."
     echo "=== NOTE: batch 256 is a documented confound vs the batch-512 runs."
@@ -126,7 +126,7 @@ if [ $? -ne 0 ]; then
     DISABLE_COMPILE=1 $CONDA_RUN torchrun --nproc-per-node 1 pretrain.py \
         arch=urm_r8b_e_hl_undetached data_path=$DATA \
         epochs=31590 eval_interval=2106 global_batch_size=256 \
-        $COMMON_OPT seed=0 +ema=True +run_name=$run_name +checkpoint_path=$ckpt \
+        $COMMON_OPT +seed=0 +ema=True +run_name=$run_name +checkpoint_path=$ckpt \
         > "logs/${run_name}.log" 2>&1
     rc=$?
     [ $rc -eq 0 ] && $CONDA_RUN python scripts/r8b_summarize.py "$run_name" urm_r8b_e_hl_undetached "OK_bs256" \
@@ -135,7 +135,7 @@ if [ $? -ne 0 ]; then
 fi
 
 # ---- R8b-f: H/L Nsup=4, expansion=1 (param control, ~202K) -------------------
-run_experiment "R8b-f-hl-exp1-${DATE}" urm_r8b_f_hl_exp1 31590 2106 "seed=0"
+run_experiment "R8b-f-hl-exp1-${DATE}" urm_r8b_f_hl_exp1 31590 2106 "+seed=0"
 
 echo ""
 echo "###############################################################"
@@ -146,4 +146,4 @@ echo "###############################################################"
 echo "### Appendix R8b-g (half-width h=92) NOT run by default — see"
 echo "### docs_hypotheses.md R8b appendix. To run, uncomment below."
 echo "###############################################################"
-# run_experiment "R8b-g-hl-halfwidth-h92-${DATE}" urm_r8b_g_hl_halfwidth_APPENDIX 31590 2106 "seed=0"
+# run_experiment "R8b-g-hl-halfwidth-h92-${DATE}" urm_r8b_g_hl_halfwidth_APPENDIX 31590 2106 "+seed=0"

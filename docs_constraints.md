@@ -13,18 +13,23 @@
 | URM + trajectory energy (first-order) | ~3-5 GB (est.) | R2: energy head adds minimal overhead |
 | URM + MCMC (create_graph=True) | ~8-12 GB (est.) | R3: second-order gradients scale with MCMC steps |
 | hidden=128 depth=2, batch 512, create_graph=True | ~19 GB | Measured (previous experiments) |
+| R8a H/L h=128, batch 512 | **2.59 GB** | Measured (smoke test) — confirms huge headroom even with two modules + per-supervision-step backward |
 
 Note: R2 (trajectory supervision, first-order only) should train at nearly URM speed. Second-order gradients are only needed in R3.
 
 ### Throughput
-Measured at current R1 experiment scale (URM mode, batch 512, 10×10):
-| Configuration | Speed | 80K steps in |
+URM mode, batch 512, 10×10. The h=64/h=128-est rows are legacy R1-scale numbers; the lower block is measured wall-clock for the R4/R5 width series and the R8a hierarchy (all 80K-batch budget unless noted):
+| Configuration | Speed | Wall-clock (80K steps) |
 |--------------|-------|-------------|
-| d=1, h=64, exp=2 (~34K params) | ~5.8 it/s | ~3.8 hrs |
-| d=1, h=128, exp=2 (~134K params) | ~5.6 it/s | ~4.0 hrs |
-| d=2, h=128, exp=4 (~398K params) | ~5.5 it/s | ~4.0 hrs |
+| d=1, h=64, exp=2 (~34K params) — **legacy** | ~5.8 it/s | ~3.8 hrs |
+| d=1, h=128, exp=2 (~134K params) — legacy est. | ~5.6 it/s | ~4.0 hrs |
+| d=2, h=128, exp=4 (~398K params) — legacy est. | ~5.5 it/s | ~4.0 hrs |
+| R4d d=1, h=128, exp=2 (137K params) | — | **2h 05m** (measured) |
+| R4e d=1, h=160, exp=2 (211K params) | — | **2h 38m** (measured) |
+| R5a d=1, h=192, exp=2 (301K params) | — | **3h 03m** (measured) |
+| R8a H/L h=128 (271K params, 4× optimizer steps) | ~3.3 it/s | **~6–7h** (4× the optimizer steps of an 80K-batch run) |
 
-EBT/hybrid modes with create_graph=True will be slower. Re-measure when starting R2/R3.
+Note R8a runs 4 supervision steps × (6 fL + 2 fH) = 32 block evals per batch with a backward+optimizer step per supervision step, hence the lower it/s and ~4× wall-clock vs a same-width single-module run. EBT/hybrid modes with create_graph=True (R3/R3b) were substantially slower again (R3b: ~12h at h=96).
 
 ### Long-running training
 Use `nohup` to launch training — background bash processes from the agent get killed otherwise:

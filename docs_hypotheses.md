@@ -37,117 +37,12 @@ Key changes:
 - Per-step metrics (accuracy, exact accuracy, delta norm) computed inside EnergyLossHead for both train and eval
 - Reference: TRM paper (Jolicoeur-Martineau, 2025) found deep supervision to be the single largest contributor to recurrence benefit, doubling accuracy
 
-### Experiment R1 — Right-sized baseline (find the scale)
+### Experiment R1 — Right-sizing the backbone (R1a–R1g + grid sweep + R1-full) — SUPERSEDED by R1h
 
-**R1a — hidden=64** (too small)
-Date: 2026-04-09
-Script: `scripts/train_r1_scale.sh`
-Config: `config/arch/urm_energy_r1.yaml` — depth=2, hidden=64, 4 heads, 8 recurrence steps, expansion=4, H_cycles=1, L_cycles=1, mode="urm", puzzle_emb_ndim=64, batch 512, 10×10 grids, ~10K training steps (4000 epochs), 5 eval checkpoints (every 800 epochs), lr=3e-4, stablemax_cross_entropy, bfloat16, EMA 0.999.
-
-Result: **0.6% pass@1** — model too small to learn ARC patterns on 10×10 grids. ~130K transformer params insufficient for the task. Need to increase hidden size.
-
-**R1b — hidden=96** (next trial)
-Date: TBD
-Script: `scripts/train_r1_h96.sh`
-Config: `config/arch/urm_r1_h96.yaml` — depth=2, hidden=96, 4 heads (head_dim=24), 8 recurrence steps, expansion=4, puzzle_emb_ndim=96, otherwise same as R1a. ~300K transformer params — between h64 (too small) and h128 (converges too fast, 15.9% composite from Exp 0).
-Hypothesis: hidden=96 provides enough capacity to learn ARC patterns while still needing most of the 8-step budget. If it converges in 1-2 steps like h128, we have our answer: the sweet spot is closer to h64 and the problem is capacity, not convergence speed.
-Expected outcome: Per-step accuracy should show meaningful improvement between steps 4 and 8. pass@1 should be significantly above 0.6%.
-Key measurements: per-step accuracy curve, pass@K, VRAM, throughput.
-Risk: h96 may still converge too fast (like h128), or still be too small (like h64).
-
-### Result
-TBD
-
-**R1c — expansion=2 at h=128** (reduce MLP, keep representation width)
-Date: 2026-04-09
-Script: `scripts/train_r1_exp2.sh`
-Config: `config/arch/urm_r1_exp2.yaml` — depth=2, hidden=128, 4 heads (head_dim=32), 8 recurrence steps, expansion=2 (down from 4), refinement="urm", stopping="qhalt", ranking="qhalt", puzzle_emb_ndim=128, batch 512, 10x10 grids, ~10K training steps (4000 epochs), 5 eval checkpoints (every 800 epochs), lr=3e-4, stablemax_cross_entropy, bfloat16, EMA 0.999.
-
-Hypothesis: Reducing expansion from 4 to 2 cuts ~38% of transformer params (mostly MLP) while preserving the h=128 representation width and depth=2 attention structure that we know works (Exp 0: 0.482 composite). This should degrade capacity enough that the model needs more recurrence steps to converge, without falling off the capacity cliff we saw at h=96 (0.016 composite). The MLP intermediate size lands at 256 due to `_find_multiple` rounding (`round(2 * 128 * 2/3) = 171` → rounded up to 256).
-
-Expected outcome: Per-step accuracy should show meaningful improvement between steps 4 and 8. Composite should be between h=96 result (0.016) and h=128 baseline (0.482).
-
-Param budget: ~330K transformer params. MLP per layer: 128×512 (gate_up) + 256×128 (down) + dwconv ≈ 98K. Attention per layer: 4×(128×128) = 65K. Total per layer ≈ 163K, ×2 layers ≈ 330K.
-
-Reference: R1a (h=64, 0.6% pass@1) and R1b (h=96, 0.016 composite) both capacity-limited. Expansion knob targets MLP which is 75% of params at expansion=4.
-
-### Result
-**0.0% pass@1, 332K params.** Wandb: `R1c-exp2-h128-260409` ([link](https://wandb.ai/uberdavid-personal/arcagi/runs/3tax2qv5))
-
-Per-step accuracy is essentially flat: 60.3% → 59.8% → 60.1% → 60.9% → 61.9% → **62.1%** → 61.7% → 61.1% (steps 1-8). Only ~2% variation across all steps — model converges immediately with no meaningful step-by-step improvement. Delta norms are tiny and roughly constant (~0.003-0.004).
-
-pass@K (Q-halt): 0% @1, 1.9% @2, 5.2% @5, 9.7% @10, 16.9% @100, 23.4% @1000.
-pass@K (energy): 0% @1, 0% @10, 0.6% @100, 13.0% @1000.
-Token-level accuracy: 61.1%. Exact puzzle accuracy: 0.7%.
-
-**Conclusion:** Expansion=2 at h=128 is **not the right-sizing sweet spot**. The model has decent token-level accuracy (~61%) but near-zero exact puzzle solve rate. Per-step curve is flat — no room for refinement to help. The capacity reduction went too far for puzzle solving while still not producing the convergence curve we need. The h=128 attention structure alone (without sufficient MLP capacity) can approximate per-token patterns but can't assemble them into correct full-puzzle solutions.
-
-Key insight: hidden dim vs expansion may not be independent knobs. At h=128, the model's attention layers provide enough representational width to converge quickly regardless of MLP size. The recurrence convergence speed may be driven more by attention capacity than MLP capacity.
-
-**R1d — 15×15 grids at h=128 exp=4** (harder problem, known-good model)
-Date: 2026-04-09
-Script: `scripts/train_r1_15x15.sh`
-Config: `config/arch/urm_r1_15x15.yaml` — depth=2, hidden=128, 4 heads (head_dim=32), 8 recurrence steps, expansion=4, refinement="urm", stopping="qhalt", ranking="qhalt", puzzle_emb_ndim=128, batch 256 (VRAM constraint: 22GB at batch 512 too tight for 24GB card), 15×15 grids (225 tokens), ~10K training steps (1050 epochs), 5 eval checkpoints (every 210 epochs), lr=3e-4, stablemax_cross_entropy, bfloat16, EMA 0.999.
-
-Dataset: `data/arc1concept-aug-1000-size-15/` — 563/960 tasks included (58.6% pass grid size filter), 507K puzzle identifiers.
-
-Hypothesis: The h=128 exp=4 model converges in 1-2 steps on 10×10 because the problem is too easy, not because the model is too big. 15×15 grids have 2.25× more tokens and quadratically more spatial relationships, which should require more recurrence passes to resolve. This will create the smooth step-by-step convergence curve needed for refinement experiments. Pivoting from "weaker model" to "harder problem" after R1a-R1c showed a sharp capacity cliff: anything below h=128/exp=4 produces flat per-step curves with near-zero pass@1.
-
-Expected outcome: Per-step accuracy should show meaningful improvement between steps 4 and 8. Composite should be lower than the 10×10 baseline (0.482) but with a much better convergence profile. Delta norms should decrease gradually across steps rather than being flat from step 1.
-
-Reference: R1a (h=64), R1b (h=96), R1c (h=128 exp=2) all showed that reducing model capacity creates a ceiling, not refinement headroom.
-
-### Result
-**0.0% pass@1, 530K params, too hard.** Wandb: `R1d-15x15-h128-260409` ([link](https://wandb.ai/uberdavid-personal/arcagi/runs/2z1dha2n))
-
-Per-step accuracy: 53.6% → 52.9% → 53.2% → 54.6% → 56.1% → **56.9%** → 56.5% → 55.1% (steps 1-8). The curve shows some improvement (~4% from step 1 to peak at step 6) but still very modest and with a decline at steps 7-8. Delta norms are larger than 10×10 (0.010-0.017 vs 0.003-0.004) indicating the model is working harder per step.
-
-pass@K (Q-halt): 0% @1, 0.5% @2, 0.8% @5, 1.1% @10, 4.2% @100, 6.6% @1000.
-pass@K (energy): 0% @1, 0% @10, 0.5% @100, 5.6% @1000.
-Token-level accuracy: 55.1%. Exact puzzle accuracy: 0.07%.
-
-**Conclusion:** 15×15 is **too hard** — near-zero pass@1 and much lower token accuracy than 10×10 (55% vs 61%). The problem difficulty jumped too far. The small per-step improvement (4%) is encouraging directionally but insufficient for our needs. Need to search between 10×10 (too easy) and 15×15 (too hard) — grid sizes 11-14.
-
-**Next:** Exhaustive sweep of grid sizes 11, 12, 13, 14 with same h=128/exp=4 model to find the sweet spot.
-
-### R1 Grid Size Sweep — h=128, exp=4, depth=2, 4 heads, 8 loops, batch 512, ~10K steps each
-
-All runs use `config/arch/urm_r1_15x15.yaml` (h=128/exp=4/depth=2) with `scripts/train_r1_grid_sweep.sh`.
-
-**R1-grid10 (10×10, confirmation):**
-Wandb: `R1-grid10-h128-260409` ([link](https://wandb.ai/uberdavid-personal/arcagi/runs/1nh7wwjr))
-epochs=3950, eval_interval=790, 294 groups, seq=100.
-Per-step accuracy: 58.2% → 58.3% → 59.1% → 60.0% → **60.3%** → 59.9% → 59.2% → 58.5% (steps 1-8). Flat — only 2.1% variation. Delta norms ~0.003.
-pass@K (Q-halt): 0% @1, 2.6% @2, 8.4% @5, 11.0% @10, 14.9% @100, 21.4% @1000.
-**Conclusion:** Baseline confirmed post-refactor. Model converges by step 1-2 on 10×10. Too easy.
-
-**R1-grid11 (11×11):**
-Wandb: `R1-grid11-h128-260409` ([link](https://wandb.ai/uberdavid-personal/arcagi/runs/koy26yun))
-epochs=3520, eval_interval=704, 329 groups, seq=121.
-Per-step accuracy: 63.2% → 62.7% → 62.7% → 62.7% → 63.0% → 63.5% → **63.7%** → 63.4% (steps 1-8). Flat — only 1% variation. Delta norms ~0.004-0.006.
-pass@K (Q-halt): 0% @1, 0.6% @2, 1.7% @5, 5.6% @10, 14.6% @100, 19.7% @1000.
-**Conclusion:** Still too easy. Converges by step 1.
-
-**R1-grid12 (12×12):**
-Wandb: `R1-grid12-h128-260409` ([link](https://wandb.ai/uberdavid-personal/arcagi/runs/doxywq6v))
-epochs=2885, eval_interval=577, 399 groups, seq=144.
-Per-step accuracy: 60.4% → 59.5% → 59.3% → 60.1% → 61.1% → 61.6% → **61.7%** → 61.2% (steps 1-8). 2.4% variation. Delta norms ~0.003-0.005.
-pass@K (Q-halt): 0.9% @1, 1.3% @2, 2.6% @5, 6.6% @10, 12.7% @100, 15.8% @1000.
-**Conclusion:** Still too easy. Slight dip at steps 2-3 then recovery — hints of needing recurrence but variation too small.
-
-**R1-grid13 (13×13):**
-Wandb: `R1-grid13-h128-260410` ([link](https://wandb.ai/uberdavid-personal/arcagi/runs/gkglg4x5))
-epochs=2595, eval_interval=519, 446 groups, seq=169.
-Per-step accuracy: 60.1% → 59.7% → 60.1% → 60.9% → **61.2%** → 61.0% → 60.8% → 60.5% (steps 1-8). 1.4% variation. Delta norms ~0.004-0.007.
-pass@K (Q-halt): 0.7% @1, 1.1% @2, 2.9% @5, 4.3% @10, 8.0% @100, 9.4% @1000.
-**Conclusion:** Still flat. pass@K declining with grid size (harder puzzles, fewer solved) but per-step curve stays flat.
-
-**R1-grid14 (14×14):**
-Wandb: `R1-grid14-h128-260410` ([link](https://wandb.ai/uberdavid-personal/arcagi/runs/ma32mka7))
-epochs=2375, eval_interval=475, 487 groups, seq=196.
-Per-step accuracy: 58.8% → 58.1% → 58.3% → 59.2% → 60.0% → **60.3%** → 60.1% → 59.6% (steps 1-8). 2.1% variation. Delta norms ~0.004-0.007.
-pass@K (Q-halt): 0% @1, 0% @2, 2.0% @5, 3.3% @10, 7.2% @100, 9.5% @1000.
-**Conclusion:** Same pattern — flat curve, declining pass@K.
+R1a–R1g and the grid-size sweep were a search for a scale at which URM recurrence showed multi-step convergence (a per-step accuracy ramp from step 1→N). **Every configuration produced a flat per-step curve** (1–4% variation) regardless of capacity or problem difficulty:
+- **Capacity axis**: R1a (h=64, 0.6% pass@1 — too small), R1b (h=96), R1c (h=128 exp=2, 0% pass@1), R1e (h=128 exp=2 @80K, flat at every checkpoint), R1f (depth=1 h=128 exp=2, flat). Reducing hidden size, expansion, or depth all hit a capacity cliff (near-zero pass@1) without producing the convergence curve.
+- **Difficulty axis (grid sweep, h=128/exp=4)**: R1d (15×15, too hard) plus grids 10–14. Harder grids dropped pass@K steadily but never produced the ramp (see table).
+- **Training budget**: R1-full (h=128/exp=4/depth=2, 80K steps) reached **25.3% pass@1 / 85.9% token acc** — strong and fully trained — but the per-step curve was *even flatter* (0.6% variation). Undertraining was not the cause. That model was 15× larger (530K params) and converged in 1 step.
 
 ### Grid Sweep Summary
 
@@ -160,111 +55,7 @@ pass@K (Q-halt): 0% @1, 0% @2, 2.0% @5, 3.3% @10, 7.2% @100, 9.5% @1000.
 | 14×14 | 196 | 59.6% | 2.1% | 6 | 0.0% | 7.2% |
 | 15×15 | 225 | 55.1% | 3.8% | 6 | 0.0% | 4.2% |
 
-**Key finding:** Per-step variation is consistently 1-4% across all grid sizes 10-15 at h=128/exp=4. The model converges in 1-2 recurrence steps regardless of problem difficulty. Increasing grid size makes the problem harder (pass@K drops steadily) but does NOT create the multi-step convergence curve needed for refinement experiments.
-
-**Interpretation:** The flat per-step curve appears to be a fundamental property of this architecture at h=128, not a problem difficulty issue. The URM recurrence reaches its attractor after 1-2 passes through shared-weight transformer layers, and additional passes provide negligible improvement. The 15×15 result shows the largest variation (3.8%) but still insufficient.
-
-**Next steps to consider:**
-1. **Depth=1 instead of depth=2** — fewer layers per recurrence step forces more reliance on repeated iteration. This is the most direct way to make each step "weaker."
-2. **Remove input re-injection** — without re-injecting input_embeddings at each step, the model must carry all information in hidden states, potentially requiring more steps to converge.
-3. **Accept the flat curve** and proceed to R2/R3 anyway — the energy head comparison may still reveal differences in stopping/ranking even if per-step accuracy is flat.
-
-**R1-full — 80K steps on 10×10 (proper training budget)**
-Date: 2026-04-10
-Script: `scripts/train_r1_full.sh`
-Config: h=128, exp=4, depth=2, 4 heads, 8 loops, 10×10 grids, batch 512, **80K training steps** (31590 epochs), 10 eval checkpoints (every 3159 epochs), lr=3e-4 with warmup=800, lr_min_ratio=0.1, EMA 0.999.
-
-Hypothesis: The 10K-step grid sweep runs were undertrained. With cosine LR decay over only 10K steps, the LR had already decayed to near-minimum before the model finished learning — we were measuring convergence of an underfitted model, not a trained one. 80K steps gives the model a proper training budget (the original Exp 0 baseline used similar scale). The per-step convergence profile of a fully-trained model may look very different from the flat curves we saw at 10K steps.
-
-Expected outcome: Higher pass@1 (Exp 0 baseline was 15.9% composite), clearer per-step convergence curve once the model is properly trained. This is the actual R1 measurement that should have been done first.
-
-### Result
-**25.3% pass@1, 85.9% token accuracy, 16.3% exact accuracy.** Wandb: `R1-full-h128-10x10-260410` ([link](https://wandb.ai/uberdavid-personal/arcagi/runs/vimsv39t))
-
-Per-step accuracy: **85.9%** → 85.8% → 85.6% → 85.4% → 85.4% → 85.7% → 85.8% → 85.9% (steps 1-8). **0.6% variation — completely flat.** The model peaks at step 1 and step 8 equally. Delta norms show a U-shape (0.009 → 0.005 → 0.008) suggesting the model oscillates around a fixed point rather than converging toward one.
-
-pass@K (Q-halt): 25.3% @1, 37.0% @2, 49.4% @5, 51.9% @10, 59.7% @100, 64.9% @1000.
-pass@K (energy): 0% @1, 7.1% @100, 40.9% @1000. Energy ranking far worse than Q-halt.
-
-**Conclusion:** With proper training (80K steps), the model is much stronger (25.3% pass@1 vs 0% at 10K steps, 85.9% token acc vs 58%) but the per-step convergence curve is even flatter (0.6% vs 2.1%). This confirms definitively that at h=128/depth=2, URM recurrence converges in a single pass. The 10K-step runs weren't showing a flat convergence curve due to undertrained models — the flat curve is the ground truth.
-
-This is the correct R1 baseline. The model is strong and fully trained, but there is no multi-step convergence to exploit for refinement experiments.
-
----
-
-### Experiment R1e — expansion=2 full training
-Date: 2026-04-10
-Script: `scripts/train_r1e_exp2_full.sh`
-Config: depth=2, h=128, 4 heads, expansion=2, 8 steps, batch 512, 10×10 grids, 80K steps (31590 epochs), constant LR (3e-4) after 100-step warmup, EMA 0.999. ~330K transformer params (vs ~530K at exp=4). eval_interval=2106 epochs (15 checkpoints).
-
-Hypothesis: The full 80K baseline at exp=4 converges in 1 step with 85.9% token accuracy. Expansion=2 has ~38% fewer params (mostly MLP). With full training duration and constant LR, we want to determine: (a) does expansion=2 reach high enough accuracy for exact puzzle solves, and (b) does a multi-step convergence curve emerge at any point during training. The per-step accuracy and delta norm logs across the full run will show exactly when (if ever) step 1 stops being sufficient and later steps start contributing.
-
-Expected outcome: Three possible outcomes: (1) multi-step convergence emerges mid-training then collapses as the model gets stronger — this tells us the right training duration for refinement experiments. (2) Multi-step convergence persists at end of training — we've found our right-sizing. (3) Flat curve throughout, same as exp=4 — expansion=2 still converges in 1 step and we need to reduce capacity further.
-
-Reference: R1c (exp=2, 10K cosine) was undertrained. R1-full (exp=4, 80K) proved full training is needed for ground truth.
-
-### Result
-**Killed at ~54K/80K steps (67%). Per-step convergence flat throughout.** Wandb: `R1e-exp2-full-h128-260410` ([link](https://wandb.ai/uberdavid-personal/arcagi/runs/d1fnymz8))
-
-10 eval checkpoints (5.3K–53.5K steps). Per-step variation 0.1–0.5% at every checkpoint — completely flat from the first eval onward. The model always peaks at step 1 or 2, with negligible change through step 8.
-
-| Step | Tok% | Exact% | P@1 | P@10 | S1→S8 variation |
-|------|------|--------|-----|------|-----------------|
-| 5.3K | 57.8% | 0.2% | 0.0% | 6.5% | 0.4% |
-| 10.7K | 65.0% | 1.7% | 3.2% | 20.8% | 0.1% |
-| 21.4K | 74.1% | 6.8% | 11.7% | 31.8% | 0.4% |
-| 32.1K | 78.8% | 11.3% | 15.6% | 37.7% | 0.4% |
-| 42.8K | 81.9% | 14.8% | 19.5% | 44.2% | 0.3% |
-| 53.5K | 83.8% | 16.8% | 23.4% | 46.8% | 0.3% |
-
-At 53.5K steps: 83.8% token acc, 23.4% pass@1 — still climbing (vs R1-full 85.9% / 25.3% at 80K), but the per-step curve is flat at every training stage. No multi-step convergence emerged at any point during training. Constant LR (vs R1-full's cosine decay to 0.1×) made no difference to the convergence pattern.
-
-**Conclusion:** Reducing MLP capacity (expansion=2) does not create multi-step convergence at depth=2. The flat per-step curve is a property of having two transformer layers per recurrence step, not the MLP width. Each depth=2 step provides enough nonlinear processing to reach the fixed point in a single pass.
-
----
-
-### Experiment R1f — depth=1, h=128, expansion=2
-Date: 2026-04-10
-Script: `scripts/train_r1f_d1.sh`
-Config: depth=1, h=128, 4 heads, expansion=2, 8 steps, batch 512, 10×10 grids, 80K steps (31590 epochs), constant LR (3e-4) after 100-step warmup, EMA 0.999. ~164K transformer params (vs 330K at depth=2, 530K at baseline). eval_interval=2106 epochs (15 checkpoints).
-
-Hypothesis: Every depth=2 configuration tested (h=128/exp=4, h=128/exp=2, h=96/exp=4, h=64/exp=4) converges in a single recurrence step regardless of MLP capacity. The two-layer transformer performs too much nonlinear processing per step for the 10×10 problem. Reducing to depth=1 halves the processing per step — each recurrence pass is now a single attention + MLP block. This should force the model to distribute computation across multiple recurrence steps. At h=128 exp=2 this gives ~164K transformer params (vs 530K baseline).
-
-Expected outcome: Per-step accuracy should show meaningful improvement across steps, not one-step convergence. If it still one-steps, next candidate is depth=1, h=64, exp=2 (~66K params).
-
-Reference: R1e (depth=2, h=128, exp=2) killed — confirmed one-step convergence persists at depth=2 regardless of MLP size.
-
-### Result
-**Killed at ~37.5K/80K steps (47%). Per-step convergence flat throughout.** Wandb: `R1f-d1-h128-exp2-260410` ([link](https://wandb.ai/uberdavid-personal/arcagi/runs/rs5u8pma))
-
-7 eval checkpoints (5.3K–37.5K steps). Per-step variation 0.3–0.9% — flat, same pattern as depth=2.
-
-| Step | Tok% | Exact% | P@1 | P@10 | S1→S8 variation |
-|------|------|--------|-----|------|-----------------|
-| 5.3K | 55.8% | 0.2% | 0.0% | 2.6% | 0.5% |
-| 16.1K | 66.9% | 1.3% | 2.6% | 10.4% | 0.7% |
-| 26.8K | 73.5% | 3.1% | 5.2% | 19.5% | 0.9% |
-| 37.5K | 76.7% | 5.1% | 13.0% | 24.7% | 0.3% |
-
-At 37.5K steps: 76.7% token acc, 13.0% pass@1 — weaker than depth=2/exp=2 (83.8% / 23.4% at 53.5K) as expected from fewer params, but per-step curve is still flat. Depth=1 with h=128/exp=2 (~164K params) still one-step converges.
-
-**Conclusion:** depth=1 alone is not sufficient to break one-step convergence at h=128. The representation width (128-dim hidden states) provides enough capacity for a single attention+MLP block to extract the answer. Need to reduce h as well.
-
----
-
-### Experiment R1g — depth=1, h=64, exp=2, corrected rounding
-Date: 2026-04-10
-Script: `scripts/train_r1g_d1_h64.sh`
-Config: depth=1, h=64, 4 heads, expansion=2, 8 steps, batch 512, 10×10 grids, 80K steps (31590 epochs), constant LR (3e-4) after 100-step warmup, EMA 0.999. MLP rounding granularity reduced from 256 to 8 — at h=64/exp=2, inter=_find_multiple(85, 8)=88 instead of 256. eval_interval=2106 epochs (15 checkpoints).
-
-Hypothesis: All depth=2 and depth=1/h=128 configs one-step converge. Reducing to h=64 with corrected MLP rounding (inter=88 instead of 256) gives a much smaller model that should need multiple recurrence steps. Previous h=64 results were invalid due to (a) undertrained from LR decay and (b) inflated MLP from 256 rounding.
-
-Expected outcome: Per-step accuracy should show meaningful improvement across steps. If it still one-steps, may need to go even smaller (h=32) or consider that the one-step convergence is fundamental to the architecture's input re-injection mechanism.
-
-Reference: R1f (depth=1, h=128, exp=2) killed — still one-step convergence.
-
-### Result
-TBD
+**Root cause — resolved by R1h (below).** The flat curves were NOT a capacity or difficulty problem. They were caused by the `.detach()` between carry-based recurrence steps (see "Root cause of flat per-step accuracy + deep supervision fix" above). Each step trained independently as a shared-weight single-pass model, so there was no learning signal to "produce intermediate representations that later steps improve." R1h replaced the carry-based outer loop with `forward_trajectory()` (no detach, deep supervision) and the monotonic per-step ramp appeared immediately. All R1a–R1g numbers are superseded — they stand only as the negative control that motivated deep supervision. R1g (the carry-based d=1/h=64 run) was never completed; R1h reran the same config under the fixed code.
 
 ---
 
@@ -470,13 +261,8 @@ Cascade of increasing energy head complexity. Run in order, stop when energy pas
 Config: `urm_r2c_pos_mlp.yaml`. Replace mean_pool -> linear with per-position `Linear(64,32) -> SiLU -> Linear(32,1)` then sum across positions. Tests whether spatial preservation plus nonlinearity is sufficient.
 energy_head_type: position_mlp
 
-**R2d — Conv1d + per-position MLP -> sum (~3K new params)** — conditional on R2c failure
-Config: `urm_r2d_pos_conv.yaml`. Add `Conv1d(64,64,k=3,groups=16)` before per-position MLP. Adds local neighbor context — "is this position consistent with neighbors?"
-energy_head_type: position_conv_mlp
-
-**R2e — Dedicated attention + per-position MLP -> sum (~10K new params)** — conditional on R2d failure
-Config: `urm_r2e_pos_attn.yaml`. Add dedicated `nn.MultiheadAttention` layer (own parameters, not shared with backbone) before per-position MLP. Enables cross-position comparison optimized for verification.
-energy_head_type: position_attn_mlp
+**R2d — Conv1d + per-position MLP (`urm_r2d_pos_conv.yaml`, `position_conv_mlp`)** — SKIPPED, see R2c decision.
+**R2e — Dedicated attention + per-position MLP (`urm_r2e_pos_attn.yaml`, `position_attn_mlp`)** — SKIPPED, see R2c decision.
 
 Success criterion (same for all): Energy pass@K > Q-halt pass@K at any K.
 Key diagnostics: eval Spearman, energy pass@K, URM per-step accuracy (monitor for regression).
@@ -1229,6 +1015,7 @@ R5 proves three things:
 11. **More energy head capacity ≠ better generalization** (R2c vs R2b). Position-aware MLP (2K params) had worse eval Spearman (-0.069) than linear head (-0.585). The problem is the training signal (trajectory ranking), not the architecture.
 12. **Mean pooling destroys spatial info but that's not the bottleneck** (R2c). Preserving per-position information didn't help cross-input ranking. The energy head sees backbone features that encode puzzle-specific patterns, not abstract quality.
 13. **Energy co-training is structured multi-task regularization, not generic gradient noise** (A1/A2/A3). R2c's backbone gain requires both a correctly-ordered trajectory signal (A2 random labels → catastrophic regression, 5.33% → 1.31%) and gradient flow into the shared backbone (A3 detach → eval exact snaps back to R1i baseline). A1 additionally shows an inverse-U in loss weight peaked at elw=0.1–0.2 — weight 0.5 collapses reconstruction. Any story that reduces R2c to "extra parameters" or "any auxiliary gradient helps" is ruled out.
+16. **Delta-norm "converged" thresholds must be calibrated to the architecture's natural relaxation timescale** (R4c overturns the R1-h96 oscillation diagnosis). The R1-h96 failure-mode analysis labeled 84% of wrong predictions "oscillating" using a fixed step-8 `delta_norm > 0.003` threshold. R4c (loops=16) showed delta norms decay *monotonically* to **0.17 at step 16 — ~30× below that threshold** — i.e. the hidden states were slowly relaxing toward fixed points, not running limit cycles. The 0.003 threshold was ~30× too tight and produced a false "oscillation" diagnosis. The correct framing is **slow relaxation to wrong basins**: wider models even have *larger* step-8 delta norms but better accuracy (R4e step-8 delta 0.95 vs R1-h96's 0.52), so "still moving" and "converged to correct" are orthogonal. Any "is it converged?" threshold must be set relative to the per-step update magnitude of the specific width/depth, not a hardcoded constant.
 
 ---
 
@@ -1236,55 +1023,20 @@ R5 proves three things:
 
 Motivation: R4 series established h=128 as the validated operating point (R4d: 21.25% eval exact, 24.03% pass@1). R4b (XSA) was neutral. R4c/R5b showed extended refinement hurts. Width scaling (R4d→R4e→R5a) shows decelerating returns. Before scaling further, test whether attention-level architectural changes can unlock better per-step refinement quality at fixed width.
 
-All experiments use R4d as baseline (d=1, h=128, exp=2, loops=8, dropout=0.1, weight_decay=0.1, 136K params). Only attention knobs change.
+All experiments use R4d as baseline (d=1, h=128, exp=2, loops=8, dropout=0.1, weight_decay=0.1, 136K params). Only attention knobs change. Success criterion for every variant: eval exact > 21.25% (R4d baseline; R6e uses a lower exploratory bar of 20%).
 
-### R6a — Attention sink logits
-Config: `config/arch/urm_r6a_sink_h128.yaml`
-Mechanism: Per-head learnable scalar in softmax denominator. Allows attention to sum to <1 per head. Manual softmax implementation (no flash_attn).
-Hypothesis: During early recurrence steps, hidden states are unrefined — the optimal behavior may be weak attention everywhere rather than forced commitment. Sink logits let heads express "nothing relevant" and dampen signal when unconfident. May accelerate early-step convergence.
-Success criterion: Eval exact > 21.25% (R4d baseline).
+**Status — planned attention sweep, NOT YET RUN.** The eight configs and their attention-knob implementations are committed (`attention_sink`, `attention_temperature`, `num_registers`, `num_kv_heads`, `rope_fraction` config fields; see CLAUDE.md), but no R6 run has been executed — width scaling (R4/R5) and then GRAM (R7) / hierarchy (R8) took priority. No results to report; do not infer outcomes. The eight variants, each one transformer block at h=128 with a single attention change:
 
-### R6b — Per-head learnable temperature
-Config: `config/arch/urm_r6b_temperature_h128.yaml`
-Mechanism: Per-head learnable scalar `exp(t_h)` multiplied into query before attention (equivalent to scaling pre-softmax logits). Note: the originally-proposed "attention_bias" (additive shift on all logits) is a no-op — softmax is shift-invariant. Multiplicative temperature actually changes the distribution shape.
-Hypothesis: A learned temperature lets each head control its attention sharpness. Positive → sharper, negative → softer. Different from sink logits: temperature rescales the full distribution rather than adding a "null" option.
-Success criterion: Eval exact > 21.25%.
-
-### R6c — Register tokens (4 tokens)
-Config: `config/arch/urm_r6c_registers_h128.yaml`
-Mechanism: 4 learnable register tokens prepended to sequence, participate in attention but excluded from reconstruction loss. Persist across recurrence steps.
-Hypothesis: Registers serve as working memory for recurrence — the model can write intermediate computations (symmetry detection, color counts, etc.) and read them back in later steps. Different from R4a motivation (escaping minima — failure mode analysis showed ~0% stuck-in-minima). Here the hypothesis is about enriching the information flow across recurrence steps.
-Success criterion: Eval exact > 21.25%. Secondary: per-step accuracy at steps 6-8 improves relative to steps 1-3 (registers help later steps more).
-
-### R6d — 8 heads (head_dim=16)
-Config: `config/arch/urm_r6d_heads8_h128.yaml`
-Mechanism: Double the head count, halve head dimension. More diverse attention patterns at the cost of per-head expressiveness.
-Hypothesis: More heads → more specialized refinement behaviors across recurrence steps (color counting, adjacency, symmetry, etc.). At head_dim=16, QK dot products still have reasonable capacity.
-Success criterion: Eval exact > 21.25%.
-
-### R6e — 16 heads (head_dim=8)
-Config: `config/arch/urm_r6e_heads16_h128.yaml`
-Mechanism: 4× head count, head_dim=8. Tests the extreme of the head-count spectrum.
-Hypothesis: At head_dim=8, each head operates in a very low-dimensional space. May help if ARC tasks benefit from many simple attention patterns, or may hurt if QK dot products lack capacity.
-Success criterion: Eval exact > 20% (lower bar — this is exploratory).
-
-### R6f — 2 heads (head_dim=64)
-Config: `config/arch/urm_r6f_heads2_h128.yaml`
-Mechanism: Half the head count, double head dimension. Fewer but richer attention patterns.
-Hypothesis: Per-head expressiveness matters more than diversity for ARC. Each head has a much richer representation of attended content, which may help with complex spatial reasoning.
-Success criterion: Eval exact > 21.25%.
-
-### R6g — Partial RoPE (50%)
-Config: `config/arch/urm_r6g_partial_rope_h128.yaml`
-Mechanism: Apply RoPE to only the last 50% of each head's dimensions. The first 50% does pure content-based attention.
-Hypothesis: During recurrence, the semantic meaning at each position changes (early: raw features, late: refined predictions). Content-only dimensions let the model attend based on "what's here now" regardless of position, while RoPE dimensions handle "where is it." As refinement progresses, content-based attention becomes more useful.
-Success criterion: Eval exact > 21.25%.
-
-### R6h — GQA (8 query heads, 2 KV heads)
-Config: `config/arch/urm_r6h_gqa_h128.yaml`
-Mechanism: 8 query heads sharing 2 KV heads (head_dim=16). Tests diverse Q patterns with shared factual KV retrieval. Uses flash_attn's native GQA support.
-Hypothesis: For recurrence, consistent factual retrieval (shared KV) with diverse interpretation (many Q heads) may be beneficial. Each recurrence step sees the same "facts" but extracts different aspects.
-Success criterion: Eval exact > 21.25%.
+| Config | Mechanism (one line) |
+|---|---|
+| `urm_r6a_sink_h128.yaml` | Per-head learnable sink logit in softmax denominator (attention sums to <1); manual softmax |
+| `urm_r6b_temperature_h128.yaml` | Per-head learnable temperature `exp(t_h)` into the query (rescales distribution sharpness) |
+| `urm_r6c_registers_h128.yaml` | 4 learnable register tokens as cross-step working memory (excluded from recon loss) |
+| `urm_r6d_heads8_h128.yaml` | 8 heads, head_dim=16 (more, narrower heads) |
+| `urm_r6e_heads16_h128.yaml` | 16 heads, head_dim=8 (extreme of the head-count spectrum) |
+| `urm_r6f_heads2_h128.yaml` | 2 heads, head_dim=64 (fewer, richer heads) |
+| `urm_r6g_partial_rope_h128.yaml` | RoPE on 50% of head_dim; the other 50% does pure content-based attention |
+| `urm_r6h_gqa_h128.yaml` | GQA: 8 query heads sharing 2 KV heads (flash_attn native) |
 
 ---
 
@@ -1584,11 +1336,11 @@ Baseline: R7c2 (anti-refining, 0.40% eval exact), R4d (21.25% eval exact).
 
 Despite fixing anti-refinement, R7d still pays a large accuracy tax. Delta norms are 5-7× larger than R4d throughout training — the model never converges to the tight fixed points that R4d finds. The perturbation prevents the trajectory from settling, even when calibrated.
 
-**Root cause analysis:** Two structural bugs in R7d's GRAM implementation:
-1. **Calibration mismatch:** σ was computed from the pre-forward delta (‖pre_t − hidden‖) but ε was injected post-forward. The calibration target and injection point were different operations.
-2. **Decode corruption:** With `gram_predecode=true`, logits were decoded from a state that had been perturbed in the previous step's carry. The prediction path was contaminated by stochastic noise even though the intent was to decode from deterministic states.
+**Categorization correction (resync):** R7d's delta-norm σ rescaling (σ_t = α·‖Δ_t‖) is **not a GRAM mechanism at all.** GRAM learns σ_θ directly from the prior/posterior MLPs; it has no delta-norm rescaling. So R7d tested a *non-GRAM* sigma scheme — and that scheme still paid a large accuracy tax (−9.42pp), which is itself the informative result. Of the two issues originally logged as "structural bugs," only the first is a genuine implementation bug; the second is a property of the non-GRAM scheme, not a deviation from GRAM:
+1. **Calibration mismatch (real bug):** σ was computed from the pre-forward delta (‖pre_t − hidden‖) but ε was injected post-forward — the calibration target and the injection point were different operations.
+2. **Decode-of-perturbed-state (not a GRAM deviation):** with `gram_predecode=true`, logits were decoded from a state carrying the previous step's perturbation. This is "decode a delta-norm-calibrated state," which only looks wrong relative to a GRAM that *has* per-step σ_θ decode — but GRAM has no delta-norm σ to begin with, so this is a property of the bespoke R7d scheme rather than a corruption of GRAM.
 
-These bugs mean R7d didn't actually test "clean GRAM" — it tested a hybrid where noise leaked into both the calibration signal and the decoding path. → R7e.
+Bottom line: R7d was a non-GRAM, delta-norm-calibrated sigma experiment that still taxed accuracy. That motivated returning to **GRAM-faithful learned σ_θ at the terminal step in R7e** (which drops `gram_sigma_alpha` entirely). → R7e.
 
 ### R7e — Terminal-only GRAM (abandons per-step trajectory noise)
 
@@ -1661,7 +1413,11 @@ All arms use identical inverse-augment → hash → dedup → Q-based pass@K ran
 4. **pass@1 anomaly:** ARM B pass@1 (19.48-20.78%) exceeds ARM A pass@1 (16.23-27.27%) at small N. This likely reflects the prior's mild smoothing effect on the terminal decode, not perturbation quality — it vanishes at higher N where augmentation's ranked diversity takes over.
 5. **Compute asymmetry confirmed:** 163 backbone forward passes + 79K terminal draws = 52.4s. Terminal draws are ~100× cheaper per decode than backbone passes.
 
-**Conclusion:** Terminal-only GRAM (R7e) generates diverse hidden-space perturbations but these are redundant with (and inferior to) input augmentation for ARC pass@K. The recurrence's value is in its deterministic convergence; stochastic exploration in hidden space doesn't find new valid solutions. This closes the GRAM line — hidden-space diversity at any injection point (per-step R7a-d or terminal-only R7e) does not improve over augmentation-based diversity.
+**Conclusion:** Terminal-only GRAM (R7e) generates diverse hidden-space perturbations but these are redundant with (and inferior to) input augmentation for ARC pass@K. The recurrence's value is in its deterministic convergence; stochastic exploration in hidden space doesn't find new valid solutions. This closes the GRAM line **on the flattened single-module architecture** — hidden-space diversity at any injection point (per-step R7a-d or terminal-only R7e) does not improve over augmentation-based diversity here.
+
+**Corroboration from the GRAM paper's own ablations.** This negative is independently predicted by the source paper (Generative_Recursive_Reasoning.pdf, Table 3b). Their ablations show: (a) "w/ direct prediction" collapses; (b) removing stochasticity entirely — sampling N(μ, 0) — drops to ~0% from target-conditioned overfitting; and (c) stochastic guidance helps the *multi-solution* task (N-Queens, many valid boards) far more than the *single-solution* structured tasks. ARC outputs are single-target with one correct grid per puzzle — exactly the regime where the GRAM paper's own data predicts stochastic latent guidance has the least to offer. So R7's verdict is not just "we found this empirically"; the originating paper's ablations predict it on single-target benchmarks. This strengthens the negative considerably.
+
+**Scope caveat — this closes FLATTENED GRAM, not GRAM proper.** R7a–R7e all flattened GRAM onto a single-component URM backbone and injected noise into a structure with **no slow high-level carry to buffer it**. GRAM as designed decodes `h_T = u_T + ε_T` off a slow high-level state, with a fast low-level loop absorbing the perturbation — the two-timescale hierarchy is load-bearing for the mechanism. R7 did not have that hierarchy, so R7e-eval's "redundant with augmentation" verdict is a verdict on flattened GRAM, not on GRAM in its native setting. The R8 series restores the H/L two-timescale structure; a future **R8c** will retest terminal GRAM noise on the actual hierarchy. The GRAM line is *paused pending hierarchy*, not as conclusively closed as the single-module result alone would suggest.
 
 ## R8 series — Hierarchical H/L structure (paper-faithful deep supervision)
 
@@ -1671,6 +1427,8 @@ Date: 2026-06-12
 Config: `config/arch/urm_r8a_hl_h128.yaml`
 Script: `scripts/train_r8a_hl.sh`
 Run name: `R8a-hl-det-h128-<date>`
+
+**Why this matters for the GRAM line (R7 → R8 bridge).** R7 closed stochastic latent transitions only on the *flattened* single-module backbone — a structure with no slow high-level carry to buffer the noise (see R7e conclusion's scope caveat). GRAM assumes a two-timescale hierarchy: it decodes `h_T = u_T + ε_T` off a slow high-level state while a fast low-level loop iterates against the input. R8a restores exactly that H/L hierarchy, deterministically first. If R8a clears its bar, the planned **R8c** retests terminal GRAM noise on the real hierarchy — the setting GRAM was actually designed for. So R8a is both a hierarchy experiment in its own right and the prerequisite for reopening the GRAM question.
 
 **Variable changed: "restore paper structure"** — a deliberate bundle of three coupled changes that together constitute the HRM/GRAM hierarchical structure with the TRM training recipe. R4d's per-eval dense supervision was a flattened approximation of this; the bundle is the unit under test, not any single component:
 1. **H/L modules**: two SEPARATE-parameter modules fL and fH, each a full URM block at h=128 (same block config as R4d). State z = (h, l). One supervision step = `for t in 1..T(=2): { for k in 1..K(=3): l = fL(l + h + e_x) }; h = fH(h + l)`. Input e_x injected at every L eval, never into fH.
@@ -1696,4 +1454,12 @@ Run name: `R8a-hl-det-h128-<date>`
 
 **Held fixed from R4d:** h=128, depth=1 per module, expansion=2, heads=4, dropout=0.1 (attn+mlp), batch 512, lr 3e-4 (constant after 100-step warmup), AdamATan2 β=(0.9, 0.95), wd=0.1, EMA 0.999, BF16, stablemax CE, 8 block evals per batch-forward (R4d: 8 recurrence steps; R8a: 4 sup steps × (6 fL + 2 fH) = 32 evals/batch but 8 per supervision step).
 
-**Verified:** (pending GPU — NVIDIA driver module missing for running kernel at implementation time) tests in `tests/test_hl_model.py`; smoke test `scripts/smoke_r8a.py` (200 batches: loss decrease, fL+fH grad norms, VRAM, throughput).
+**Verified:** tests in `tests/test_hl_model.py`; smoke test `scripts/smoke_r8a.py` (200 batches: loss decrease, fL+fH grad norms, VRAM, throughput).
+
+### R8a result — INTERIM (run in progress, early checkpoint)
+
+**⚠️ INTERIM — do not treat as final.** Numbers below are from an **early checkpoint at ~15K iterations** while the full ~320K-optimizer-step run is still training. The per-supervision-step curve (`step_{1..4}_exact_accuracy`) and final headline metric are TBD pending run completion.
+
+At ~15K iterations: **pass@1 ≈ 0.20, pass@1000 ≈ 0.40.**
+
+**Read against the pre-committed decision rule** (step-4 eval exact vs R4d 21.25% and R4e 23.72%, approx param-matched): the early signal is strong and on track to clear both single-module baselines — pass@1 ≈ 0.20 this early, before the model has seen most of its training budget, is comparable to where the width-scaled single-module runs landed at their *final* checkpoints. But the go/no-go call (beat both → ablations + R8c terminal noise; lose to both by >2pp → hierarchy negative; in between → param-confounded) is **deferred to the final checkpoint**. Do not score the decision rule on this interim point.

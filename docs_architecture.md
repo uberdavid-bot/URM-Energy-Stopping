@@ -2,12 +2,21 @@
 
 ## Overview
 
-This project compares two iterative refinement mechanisms for ARC-AGI puzzle solving, sharing a common backbone:
+This project studies iterative refinement mechanisms for ARC-AGI on a shared transformer backbone, across several chapters. There are now **two model classes**:
+
+- **`ARCModel`** (`models/urm/urm_energy.py`) — the original flat single-module backbone. Hosts the URM / EBT / hybrid refinement modes (the energy chapter) and the R7 GRAM stochastic-latent extension. Used for R1–R7.
+- **`HLModel`** (`models/urm/urm_hl.py`) — the R8 hierarchical two-module backbone (separate-param fL/fH) with the TRM detach-between-supervision-steps training recipe. Used for R8.
+
+Neither is "the" architecture in the singular anymore. The sections below document `ARCModel`'s refinement modes (URM/EBT/hybrid + GRAM) first, then `HLModel`.
+
+### `ARCModel` refinement modes (chapter 1 — energy, COMPLETE / negative)
+
+`ARCModel` compares two iterative refinement mechanisms sharing a common backbone:
 
 - **URM mode (implicit)**: Shared transformer layers applied recurrently, refining hidden states via attention + input re-injection. Stopping via Q-halt or fixed steps.
 - **EBT mode (explicit)**: Energy gradient descent in hidden space, refining hidden states via ∇E. Stopping via energy convergence.
 
-Both modes produce hidden states → lm_head → logits → predictions. The only difference is how hidden states are updated at each step.
+Both modes produce hidden states → lm_head → logits → predictions. The only difference is how hidden states are updated at each step. **Status:** the explicit-energy comparison closed negative (R2/R3) — energy ranking never beat Q-halt, and create_graph-trained MCMC descent is orthogonal to decoding quality. The EBT/MCMC scaffolding documented below remains in the codebase as a completed line, not an active goal.
 
 ```
 input grid → tokenize → embed_tokens → input_embeddings [B, seq_len, hidden_dim]
@@ -189,6 +198,44 @@ At inference, energy can be used as a post-hoc verifier without MCMC:
 
 This requires no MCMC at inference — just one forward pass through the energy head per candidate.
 
+## GRAM Stochastic Latent Transitions (R7 — `ARCModel` extension, COMPLETE on flattened arch / negative)
+
+GRAM (Generative Recursive Reasoning, Gao et al. 2025) adds VAE-style stochasticity to the `ARCModel` recurrence. It is a documented **closed line on the flattened single-module backbone** — hidden-space perturbation turned out redundant with input augmentation for pass@K (R7e-eval). Retained both because the scaffolding lives in `urm_energy.py` / `models/losses.py` and because R8c will retest it on the H/L hierarchy GRAM was actually designed for.
+
+**Modules (gated by `gram_enabled`):**
+- **Prior MLP**: maps a per-example pooled state → `(mu_p, logvar_p)`. At eval, ε is sampled from the prior.
+- **Posterior MLP**: maps `concat(pooled_state, pooled_label_emb)` → `(mu_q, logvar_q)`. Train-only; conditions on labels. The KL(posterior‖prior) is the ELBO regularizer (`gram_beta`, with `gram_kl_warmup_steps` / `gram_free_bits` controls).
+- **k=16 per-example bottleneck** (`gram_latent_dim`): z ∈ R^k sampled per example, projected up via `Linear(k→H)` and broadcast across positions. This bottleneck is what finally closed the posterior-leak progression (R7a per-position full-H eps leaked the answer in one pass; R7b in two; the k=16 code physically cannot memorize a 100-token grid).
+
+**Injection point — two regimes tested:**
+- **Per-step (R7a–R7d, abandoned)**: perturb every recurrence step. Persistently taxed accuracy — noise prevents convergence to the tight fixed points ARC needs, even when delta-norm-calibrated (R7d, a *non-GRAM* σ scheme).
+- **Terminal-only (R7e, GRAM-faithful per supervision step)**: steps 0..N-2 fully deterministic (decode from clean u_t); at the terminal step, sample ε from posterior (train) / prior (eval), set `h_final = u_{N-1} + ε`, and **decode the perturbed state** — that terminal decode IS the ELBO reconstruction term. Single terminal KL. This is the only GRAM-faithful decode-of-perturbed-state.
+
+**Multi-trajectory inference** (`forward_gram_samples`, separate from arc.py augmentation dedup): runs M=`gram_num_samples` prior-sampled trajectories, reports `gram_majority_exact` (per-position mode over M) and `gram_qhalt_bestof_exact` (highest-Q trajectory). Efficient terminal variant caches the backbone forward and draws M terminal ε from the cached u_{N-1}.
+
+**Scope caveat:** R7 ran GRAM on a flattened single-component backbone with no slow high-level carry to buffer the noise. GRAM proper decodes `h_T = u_T + ε_T` off a slow high-level state while a fast loop iterates — the two-timescale hierarchy is load-bearing. R8 restores that structure.
+
+## H/L Hierarchical Model (R8 — `HLModel`, IN PROGRESS)
+
+`HLModel` (`models/urm/urm_hl.py`) restores the HRM/GRAM two-timescale hierarchy with the TRM training recipe. It is a **separate model class** from `ARCModel`, not a config flag.
+
+**Two separate-parameter modules**, each a full URM block stack at h=128:
+- **fL (low-level, fast)**: reuses `ARCBackbone.layers`. `l = fL(l + h + e_x)` — input `e_x` re-injected at every L eval.
+- **fH (high-level, slow)**: a separate `ARCBlock` list. `h = fH(h + l)` — input never injected into fH.
+
+**One supervision step (one forward):**
+```
+for t in 1..T (=2):
+    for k in 1..K (=3): l = fL(l + h + e_x)
+    h = fH(h + l)
+logits = lm_head(h)          # ONE decode per supervision step, after the final fH
+```
+fL is never decoded or directly supervised — its gradient arrives only via fH. The Q-halt head reads `h` at the puzzle-token position. `h0`/`l0` are fixed random draws saved as persistent buffers (GRAM convention).
+
+**TRM training recipe (detach-between-steps):** `Nsup=4` supervision steps per batch; the carry `(h, l)` is **detached** between supervision steps; a full backward + optimizer step runs **per supervision step** (full backprop within a step — all 6 fL + 2 fH evals, no 1-step gradient approximation). Loss per step = single CE on the one decode + Q-halt BCE (halt-only). No Q-halt early exit — halt loss is trained but all 4 steps always run (deterministic compute). This trades deep supervision's undetached full-trajectory credit assignment for TRM's "improve from any intermediate state" operator.
+
+This lives in `losses.HLLossHead` (train = one supervision step per call, returns detached carry; eval = full Nsup loop) and `pretrain.train_batch_hl` (per-supervision-step backward/optimizer; `train_state.step` counts BATCHES so the LR schedule and eval cadence match single-module runs). Budget is the same number of BATCHES as R4d (≈4× optimizer steps, ~6–7h). See `docs_hypotheses.md` R8a for the experiment entry and interim result.
+
 ## Architecture Simplification
 
 `forward_trajectory(batch, N)` runs the full N-step recurrence in a single call. No carry state, no per-sample halting, no outer loop. Deep supervision provides per-step learning signal through undetached gradient flow. The carry-based outer loop and ModelCarry dataclass have been removed entirely. Stopping criteria are eval-only metrics computed post-hoc on the full trajectory.
@@ -199,9 +246,10 @@ Collects predictions across augmented puzzle versions, votes, computes pass@K. R
 
 ## File Map
 
-- `models/urm/urm_energy.py` — Unified model: config, forward_trajectory (urm/ebt/hybrid modes), energy computation, MCMC step
-- `models/losses.py` — EnergyLossHead: deep supervision, per-step metrics, eval stopping metrics
-- `models/trajectory_loss.py` — Trajectory ranking loss function
-- `evaluators/arc.py` — ARC evaluation with energy reranking
-- `pretrain.py` — Training loop
+- `models/urm/urm_energy.py` — `ARCModel`: config, forward_trajectory (urm/ebt/hybrid modes), energy computation, MCMC step, GRAM prior/posterior + `forward_gram_samples` (R7)
+- `models/urm/urm_hl.py` — `HLModel`: H/L hierarchical two-module backbone (fL = reused `ARCBackbone.layers`, fH = separate `ARCBlock` list), TRM detach-between-supervision-steps recipe (R8)
+- `models/losses.py` — `EnergyLossHead` (deep supervision, per-step + eval stopping metrics, GRAM KL) and `HLLossHead` (per-supervision-step loss / detached-carry eval loop)
+- `models/trajectory_loss.py` — Trajectory ranking loss function (R2 energy head co-training)
+- `evaluators/arc.py` — ARC evaluation with energy reranking + GRAM multi-trajectory metrics
+- `pretrain.py` — Training loop (`train_batch_hl` for the per-supervision-step H/L path)
 - `data/build_arc_dataset.py` — Dataset preparation

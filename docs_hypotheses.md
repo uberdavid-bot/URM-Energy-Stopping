@@ -1458,6 +1458,8 @@ Run name: `R8a-hl-det-h128-<date>`
 
 ### R8a result — POSITIVE (final, 80K batches / 320K optimizer steps)
 
+> **⚠️ CORRECTED 2026-06-16 by the R8b controls — read "R8b results" below.** The two headline claims in this entry do NOT survive the controls: (1) the single-shot "win" is a **tie** with flat h=192 once both are run at matched 320K steps and 2 seeds (R8a 24.15–25.40 vs R8b-a 24.60–24.92, overlapping bands); (2) the "new project-best pass@1000 65.58%" was the **4× optimizer-step budget, not the architecture** — flat h=192 at the same 320K steps reaches 74.9–78.3%, beating H/L. The slow/fast split is a real single-shot lift over the *small* flat baseline (R4d) but it is **param-dependent, not free structure** — at R4e's param budget (R8b-f, MLP-halved 202K) it collapses to 18.5–20.2%, below flat. The "✅ beats both / new record / structure not just params" bullets below are retained for the audit trail but are **superseded**; do not cite them as current.
+
 **The hierarchy beats every single-module baseline on single-shot AND pass@K.** 271K params. Run `R8a-hl-det-h128-260612` (wandb `tcm2k9fc`). Runtime 6h 47m at 3.27 it/s.
 
 **Eval per-supervision-step exact (4 decodes; "step" = supervision step, not recurrence step):**
@@ -1559,5 +1561,63 @@ Config: `urm_r8b_f_hl_exp1.yaml` (HLModel, expansion=1, h=128, **202,385 params*
 ### R8b appendix (OPTIONAL — only if budget remains)
 `urm_r8b_g_hl_halfwidth_APPENDIX.yaml` (HLModel h=92, **141,437 params** ≈ R4d's 137K by WIDTH). **Caveat baked into the config and here:** h=92 < 128 trips the attention cliff; a negative is AMBIGUOUS (hierarchy-needs-params vs starved-attention) and MUST NOT refute the structure claim. Appendix datapoint only.
 
-### R8b results
-TBD — populated by `results/r8b_summary.tsv` as runs complete (sequential, overnight; ~2-day series).
+### R8b results — the hierarchy decomposes into a (param-dependent) single-shot piece and a step-budget pass@K piece; R8a's headline is CORRECTED
+
+Date: 2026-06-16. All controls complete. Data: `results/r8b_summary.tsv`. **This section supersedes the "POSITIVE" framing of the R8a result above** (see the correction banner at the top of the R8a entry) and the "R8a crowned on pass@K" language that was in CLAUDE.md / docs_strategy.md before this date.
+
+**Headline finding (lead with the decomposition, NOT "hierarchy wins").** R8a bundled two *separable* levers that the controls now pull apart:
+
+1. **The H/L slow/fast SPLIT is a SINGLE-SHOT lever — but it is NOT param-free.** It is fully available at Nsup=1: R8b-c (H/L Nsup=1, 270K, 80K steps) = **25.46%**, matching full R8a (25.40% s0) and beating R4d (21.25%) by +4.2pp with no deep-supervision recipe at all. And the Nsup sweep is a single-shot **plateau**: 25.46 (Nsup=1) → 25.74 (Nsup=2) → 25.40 (Nsup=4, s0). So extra supervision steps do nothing for single-shot. **However**, R8b-f (below) shows the split's single-shot edge over R4d is bought by the *params*, not the structure per se: forced down to R4e's param budget (by MLP-halving), the split collapses below both flat baselines.
+2. **Supervision depth / optimizer steps (Nsup) is a PASS@K lever, not a single-shot lever.** pass@1000 climbs with the step budget while single-shot sits flat: R8b-c 51.95% (80K opt steps) → R8b-d 53.25% (~160K) → R8a-s0 65.58% (320K), single-shot flat at ~25.4% throughout. **This is the fourth appearance of the same "diversity helps voting, not the mode" pattern in this project** — cf. loops=16 (pass@1000 +3.24pp, single-shot −0.85pp at h=128), R5c longer training (pass@1000 +11.69pp, single-shot +0.17pp), and R4f heavier dropout (pass@1000 +1.94pp, single-shot ≈0). Anything that injects trajectory/candidate diversity lifts the voted metrics without moving the top-1 mode.
+
+#### Single-shot summary (eval exact, step-4/headline for H/L, final step for flat)
+
+| Run | Arch | Params | Opt steps | Single-shot | pass@1000 |
+|-----|------|-------:|----------:|------------:|----------:|
+| R4d | flat h=128 | 137K | 80K | 21.25% | — |
+| R4e | flat h=160 | 211K | 80K | **23.72%** (anchor) | 48.05% |
+| R5a | flat h=192 | 301K | 80K | 24.64% | 53.25% |
+| R8b-c | H/L Nsup=1 | 270K | 80K | 25.46% | 51.95% |
+| **R8b-f** | **H/L Nsup=1 exp=1** | **202K** | **80K** | **18.50% / 20.23%** | 40.91% / 43.51% |
+| R8b-b | flat h=128 | 137K | 320K | 20.36% | 50.65% |
+| **R8b-a** | **flat h=192** | **301K** | **320K** | **24.60% / 24.92%** | **74.90% / 78.26%** |
+| **R8a** | **H/L Nsup=4** | **271K** | **320K** | **25.40% / 24.15%** | **65.58% / 57.79%** |
+
+Multi-seed runs report both seed values; the **band** is what counts, not the mean.
+
+#### R8b-a — flat h=192 @ 320K opt steps (the headline-defending control). CORRECTION of the R8a pass@K claim.
+
+2 seeds: single-shot **24.60% / 24.92%** (band 24.60–24.92), pass@1000 **74.90% / 78.26%** (band 74.9–78.3). Compare R8a's 2-seed bands: single-shot 24.15–25.40, pass@1000 57.8–65.6.
+
+- **Single-shot: TIED / within seed noise.** R8b-a's band (24.60–24.92) sits *inside* R8a's band (24.15–25.40). With both sides at 2 seeds and overlapping bands, the correct word is **tied**, not "edges/beats/wins." At matched 320K optimizer steps, flat h=192 (301K) and H/L (271K) are indistinguishable on single-shot.
+- **pass@1000: flat h=192 DECISIVELY BEATS H/L.** Bands 74.9–78.3% vs 57.8–65.6% do not overlap. **This is an explicit correction:** the prior CLAUDE.md / docs_strategy.md framing crowned R8a with a "project-record pass@1000 65.58%." That record was the **4× optimizer-step budget, not the architecture** — a flat single-module model given the *same* 320K steps reaches 74.9–78.3%, comfortably above H/L. R8a is **no longer the pass@K leader**; flat h=192 at matched steps is. (Consistent with lever #2 above and with R5c: pass@K is bought by training/diversity, available to the flat model too.)
+- R8a-s2 (24.15% / 57.79%) landed below R8a-s0 on both axes — H/L shows wide pass@K seed variance — which only widens the gap to flat's favor.
+
+#### R8b-f — REDESIGNED matched-param, matched-step structural test (gates the structural claim, 3c). NEGATIVE.
+
+**Why redesigned:** the original brief targeted a ~137K H/L control param-matched to R4d. **That is architecturally impossible** — the two attention stacks (fL+fH) at h=128 are ~131K params alone, so MLP-halving (exp=1) bottoms out at **202,385 params** (verified), and trimming attention is forbidden (h<128 trips the cliff, making a negative uninterpretable). 202K is param-closest to **R4e h=160 (211K)**, so the redesigned control is "H/L at ~R4e's budget." Critically it runs at **Nsup=1** → **80K optimizer steps**, directly comparable to R4e's native 80K (no step confound; legitimate because R8b-c proved single-shot plateaus across Nsup). New config `urm_r8b_f_hl_exp1_nsup1.yaml`. 2 seeds (~1.5h each).
+
+**Result:** single-shot **18.50% / 20.23%** (band 18.5–20.2). R4e (single-seed) = 23.72%. **R8b-f's full 2-seed band falls 3.5–5.2pp BELOW R4e** — and below even R4d's 21.25%.
+
+**Pre-committed decision — NEGATIVE branch:** R8b-f does *not* beat R4e; it loses clearly. Per the rule, **the slow/fast split is NOT param-positive on single-shot.** R8b-c's +4.2pp over R4d was the ~2× params, not the structure. The headline downgrades to: **"H/L matches flat at equal optimizer steps (R8a≈R8b-a single-shot) but is not itself the single-shot driver at fixed params; at R4e's budget the split underperforms flat."** The band is clearly below R4e, so the R4e-single-seed caveat does not rescue it — a second R4e seed is unnecessary (the gap is not within noise).
+
+**Confound, stated plainly (do not over-read):** R8b-f hit its param budget by halving the module MLP (exp 2→1), which alone dropped single-shot ~6pp vs R8b-c (25.46% → ~19%). So part of the collapse is **MLP capacity**, not the param count abstractly: the H/L modules *need* the wider MLP, and you cannot trade MLP width for the split. The honest one-line read: **the split's single-shot benefit is real vs R4d but not free — it requires ~270K params (full-width modules); it does not survive compression to R4e's 211K budget.** The cleanest version of a *positive* structural claim (a split that beats flat at matched params/steps) is therefore **not** supported by this series.
+
+#### R8b-b — flat h=128 @ 320K opt steps (width-closest control). CLEAN NEGATIVE.
+
+Single-shot **20.36%** (1 seed), pass@1000 50.65%. This is *at/below* R4d's 80K-step 21.25%. **Extra optimizer steps do not rescue an under-width flat model on single-shot** — kills "just train the small flat model longer." The mild 320K < 80K single-shot dip (20.36 vs 21.25) is most likely seed/over-training jitter, **not a finding**; flagged and not chased (no second seed run — single-seed caveat stands).
+
+#### R8b-c / R8b-d — Nsup sweep (mechanism attribution). See lever #1/#2 above.
+
+R8b-c (Nsup=1) 25.46% / pass@1000 51.95%; R8b-d (Nsup=2) 25.74% / 53.25%. Single-shot plateau (split does the single-shot work at Nsup=1), pass@K monotone up with Nsup (step-budget lever). These are the cleanest evidence for the decomposition.
+
+#### R8b-e — undetached-carry TRM ablation. UNRESOLVED (step-confounded). No detach conclusion drawn.
+
+Single-shot 23.88%, pass@1000 53.90%. **This ran at 80K optimizer steps (one backward over the full 32-eval graph per batch), 4× FEWER than R8a's 320K.** Detach-vs-undetach is therefore **fully confounded with optimizer-step count** — we cannot attribute the 23.88% vs R8a's 24.15–25.40% to the detach choice. **Logged as unresolved.** A clean test would need an undetached run at matched 320K optimizer steps; **deprioritized**, because R8b-c already shows the deep-supervision recipe (detached or not) does not drive single-shot — the split at Nsup=1 captures the single-shot lift and the recipe only adds pass@K.
+
+#### Net verdict for the R8 line
+
+- **Single-shot ceiling is ~24–25.5% at this scale**, reached by both a 271K H/L and a 301K flat model at matched 320K steps — **a tie**. H/L's only nominal edge is param-count (271K vs 301K), itself within seed noise on single-shot, and it does **not** survive compression to R4e's budget (R8b-f). The split is a real lift over the *small* flat baseline (R4d) but that lift is bought with params, not free structure.
+- **pass@K at matched steps is won by the flat model**, not the hierarchy. R8a's prior pass@1000 "record" was the step budget.
+- The durable, cross-chapter pattern (now 4×): **diversity levers (loops, longer training, dropout, supervision depth) lift voted metrics, not the single-shot mode.**
+- **R8c** (terminal GRAM noise on the hierarchy) is still defensible *as a pass@K experiment*, but should be framed against the corrected baseline: the bar to clear on pass@1000 is now **flat h=192 @ 320K (74.9–78.3%)**, not R8a's 65.58%.

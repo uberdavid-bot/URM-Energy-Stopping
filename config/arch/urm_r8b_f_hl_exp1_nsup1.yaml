@@ -1,0 +1,44 @@
+# R8b-f (REDESIGNED) — H/L MLP-halved (exp=1), Nsup=1: matched-PARAM, matched-STEP
+# structural test of the slow/fast SPLIT vs the best flat single-module model.
+#
+# WHY THE REDESIGN: the original brief targeted R4d's ~137K by halving the MLP at
+# Nsup=4. That param target is ARCHITECTURALLY IMPOSSIBLE for a two-module H/L at
+# h=128 — the two attention stacks (fL+fH) are ~131K params on their own, so even
+# exp=1 lands at ~202K (verified). Trimming attention is forbidden (h<128 trips the
+# known attention cliff, making a negative uninterpretable). 202K happens to be
+# param-CLOSEST to R4e h=160 (211K, the best flat single-module, 23.72% single-shot).
+#
+# WHY Nsup=1 (NOT Nsup=4): R8b-c established single-shot is a flat PLATEAU across Nsup
+# (25.46→25.74→25.40 for Nsup 1→2→4), so Nsup=1 costs nothing on the single-shot
+# claim. Crucially, Nsup=1 runs 80K batches = 80K OPTIMIZER STEPS — directly
+# comparable to R4e's native 80K, with NO step confound. Nsup=4 would re-introduce
+# the 320K-step confound that R8b-a exists to rule out. So this config isolates the
+# SPLIT (architecture) from the deep-supervision RECIPE (optimizer steps).
+#
+# THE COMPARISON: 202K two-module H/L (Nsup=1, 80K steps) vs 211K single-module flat
+# R4e h=160 (80K steps). Matched params (~within 5%), matched steps, both below the
+# single-shot saturation ceiling. The cleanest split-vs-no-split test in the series.
+# Run TWO SEEDS (~2h each) — the gap vs R4e is sub-2pp and R4e is single-seed, so a
+# band is required. Decision rule: docs_hypotheses.md R8b-f (redesigned).
+name: urm.urm_hl@HLModel
+loss:
+  name: losses@HLLossHead
+  loss_type: stablemax_cross_entropy
+
+num_layers: 1
+hidden_size: 128
+num_heads: 4
+expansion: 1
+
+attn_dropout: 0.1
+mlp_dropout: 0.1
+
+puzzle_emb_ndim: ${.hidden_size}
+pos_encodings: rope
+
+hl_T: 2
+hl_K: 3
+n_sup: 1
+
+ema: True
+ema_rate: 0.999

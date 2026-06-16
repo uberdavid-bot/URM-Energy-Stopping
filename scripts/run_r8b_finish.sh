@@ -71,7 +71,11 @@ run_experiment() {
     echo "=== start: $(date)"
     echo "=============================================================="
 
-    if pgrep -f "torchrun.*pretrain" > /dev/null; then
+    # Guard against double-launch. Match the actual training entrypoint
+    # ("...torchrun ... pretrain.py"), NOT a loose "torchrun.*pretrain" — the
+    # latter false-positives on any concurrent monitoring command (e.g. a pgrep)
+    # whose own args mention the pattern, which would skip every run.
+    if pgrep -f "pretrain.py" > /dev/null; then
         echo "ERROR: pretrain.py already running. Skipping ${run_name}."
         $CONDA_RUN python scripts/r8b_summarize.py "$run_name" "$arch" "SKIPPED_BUSY" || true
         return 1

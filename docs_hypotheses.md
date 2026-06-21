@@ -1621,3 +1621,43 @@ Single-shot 23.88%, pass@1000 53.90%. **This ran at 80K optimizer steps (one bac
 - **pass@K at matched steps is won by the flat model**, not the hierarchy. R8a's prior pass@1000 "record" was the step budget.
 - The durable, cross-chapter pattern (now 4×): **diversity levers (loops, longer training, dropout, supervision depth) lift voted metrics, not the single-shot mode.**
 - **R8c** (terminal GRAM noise on the hierarchy) is still defensible *as a pass@K experiment*, but should be framed against the corrected baseline: the bar to clear on pass@1000 is now **flat h=192 @ 320K (74.9–78.3%)**, not R8a's 65.58%.
+
+### R8c — FAITHFUL terminal GRAM on the H/L hierarchy (REDUNDANCY RETEST of R7)
+
+Date: 2026-06-20
+Config: `config/arch/urm_r8c_gram_hl_h128.yaml`
+Script: `scripts/train_r8c_gram_hl.sh`
+Code: `models/urm/urm_hl.py` (`HLModel`, terminal-GRAM path), `models/losses.py` (`HLLossHead` GRAM wiring), `scripts/eval_parallel_decode.py` (shared three-arm harness; HL exposes `_run_deterministic_trajectory`/`forward_gram_samples`/`_gram_*` so it runs unchanged).
+Baseline: R8a (deterministic H/L, 271K, single-shot ~25.4%, pass@1000 57.8–65.6%). Corrected pass@K bar: **flat h=192 @ 320K = 74.9–78.3% pass@1000** (R8b-a), NOT R8a's superseded 65.58%.
+
+**Why this is the first FAITHFUL test of GRAM in the project.** R7a–R7e flattened GRAM onto a single-component URM backbone with **no slow high-level carry to buffer the noise** (see R7e "Scope caveat"). GRAM as designed decodes `h_T = u_T + ε_T` off a *slow* high-level state while a *fast* low-level loop absorbs the perturbation — the two-timescale hierarchy is load-bearing for the mechanism. R8a restored that hierarchy (deterministically). R8c injects GRAM in its native setting for the first time.
+
+**PRE-COMMITTED FRAMING (written before running): this is a REDUNDANCY TEST, not a bid to win.** The bar moved after R8b: flat h=192 at 320K already hits 74.9–78.3% pass@1000 from *augmentation diversity alone*, and the H/L hierarchy itself is net-negative vs flat at matched compute. **The expected and acceptable outcome is a NULL** — faithful GRAM confirms R7's "redundant with augmentation" verdict generalizes from flattened to hierarchical. A null is a clean capstone for the GRAM line (and is independently predicted by the GRAM paper's own ablations: stochastic guidance helps *multi-solution* tasks far more than *single-target* ones like ARC; see R7e corroboration). **The only positive result that would matter is if perturbation diversity proves ORTHOGONAL to augmentation diversity** — measured explicitly in the three-arm eval, not inferred from a single pass@K number.
+
+**Architecture (faithful to GRAM Sec 2.1, on the H/L carry):**
+- Built on the R8a H/L model. Noise goes on the **SLOW fH update ONLY, decoded terminally**: at each supervision step, `h_decode = u_T + ε_T` where `u_T` is the deterministic post-final-fH state and `ε_T` is a k=16 per-example bottleneck draw (prior at eval, posterior at train). **fL refinement stays fully DETERMINISTIC** — ε is NEVER injected into the fast loop (that would rebuild the R7 flattened failure).
+- **Carry forward is the CLEAN `u_T`** (deterministic); ε affects ONLY that step's decode (terminal-only, R7e-faithful). This is a deliberate choice, not cargo-culted: it (a) guarantees the σ→0 collapse is bit-exact, (b) keeps the slow trajectory deterministic so supervision steps build a clean trajectory, honoring the R7a–d lesson that per-step trajectory noise disrupts convergence. The alternative (carry the *perturbed* `h_decode`) is a possible R8c2 follow-up if the terminal-only null is clean but suggestive.
+- KL on the terminal transition only (GRAM's truncated surrogate), `gram_beta` weighting with 1500-step warmup, per supervision step.
+
+**Guards (decided deliberately, NOT copied from R7):**
+- **σ→0 wiring guard (`gram_eps_scale`, run FIRST as smoke):** with ε scaled to 0, the GRAM decode MUST collapse bit-exactly to the deterministic R8a decode. The smoke test (`scripts/smoke_r8c.py` + `tests/test_hl_model.py::TestR8cTerminalGram`) asserts bit-exact equality of the eps_scale=0 decode vs the `deterministic=True` decode — a stronger wiring check than approximate eval-exact, directly catching the posterior-leak/mis-wire class that cost much of R7. If no collapse → STOP, do not run.
+- **Posterior-leak guard:** terminal-only injection on a SLOW carry has a different leak surface than R7's per-step flat injection. `gram_posterior_eval_probe` is wired (logs `gram_posterior_eval_exact`) to confirm a healthy KL (not collapsed, not leaking) early in the run. `gram_detach_posterior_recon` is left **FALSE** initially — the k=16 bottleneck alone was leak-tight in R7c2/R7e on the flat arch, and the detach over-killed the KL signal in R7c. **Decision logged:** keep recon gradients on the posterior; flip the detach to true ONLY if the probe shows a leak (train exact saturating / KL spiking). This is NOT a copy of any single R7 config — it picks the R7c2/R7e recon-on setting (which kept KL positive-and-stable) over R7c's detach-on setting (which collapsed KL).
+
+**Single-shot expectation (pre-committed):** single-shot (the mode) is decoded DETERMINISTICALLY at eval (eps=0) and is expected to be **FLAT vs R8a (~25.4%)** — GRAM is a pass@K mechanism per the project's "diversity helps voting, not the mode" principle (this would be its **5th appearance** if confirmed: cf. loops=16, R5c longer training, R4f dropout, R8b Nsup-depth). Log single-shot; do not chase a lift.
+
+**EVAL — THREE-ARM ORTHOGONALITY DESIGN (this is the actual experiment).** A bare pass@K number cannot answer the question, because R8b's pass@K already came from augmentation diversity in the harness. The shared `scripts/eval_parallel_decode.py` measures three arms at matched total decode budget N ∈ {5,10,100,1000}:
+- **(A) augmentation-only:** N augmentations × 1 deterministic decode (eps=0). Pure input-transform diversity.
+- **(B) perturbation-only:** 1 augmentation × N terminal prior samples. Pure hidden-space diversity.
+- **(C) both:** M augmentations × K terminal samples (M·K=N). Tests compounding.
+
+Report pass@1 / pass@N + distinct-grid counts for all three arms. **DECISION RULE (pre-committed):**
+- If **(B) ≈ (A)** and **(C) does NOT beat max(A, B)** beyond seed noise → perturbation diversity is **REDUNDANT** with augmentation. R7's verdict generalizes to faithful GRAM. **Clean negative — capstone the GRAM line.** (Expected outcome.)
+- If **(C) clears max(A, B)** by a margin beyond seed noise → perturbation adds **ORTHOGONAL** diversity the slow carry unlocked. This is the one outcome that reopens the line; **flag it loudly and propose a 2-seed confirmation before any claim.**
+- Compare absolute pass@1000 against the **CORRECTED bar (flat h=192 @ 320K: 74.9–78.3%)**, NOT R8a's superseded 65.58%.
+
+**Compute / confound control:** training compute is **identical to R8a** (same n_sup=4, epochs=31590 → 320K optimizer steps, ~7h). The GRAM multi-sample eval path (`forward_gram_samples`, M=8) runs M extra terminal decodes at **EVAL only** — it does not change training compute. Terminal draws reuse the single converged `u_N` (R7e efficiency pattern), so pass@K cost is dominated by the one deterministic trajectory, not M.
+
+**Verified:** `tests/test_hl_model.py` (R8a 4-tuple→5-tuple updated + `TestR8cTerminalGram`: σ→0 collapse, nonzero-eps perturbation, train KL+grads to fL/fH/GRAM, multi-sample shapes, eval metrics present, single-shot determinism, R8a-path-unchanged-when-disabled). Smoke `scripts/smoke_r8c.py` (σ→0 collapse on the real train path, fL+fH+GRAM grads, VRAM, throughput).
+
+### Result
+TBD — full run not yet launched (launch command in the R8c commit message). Run, then execute the three-arm orthogonality eval; report against the corrected bar.

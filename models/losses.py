@@ -61,6 +61,7 @@ class HLLossHead(nn.Module):
         self.loss_fn = globals()[loss_type]
         self.n_sup = model.config.n_sup
         self.detach_carry = getattr(model.config, "hl_detach_carry", True)
+        self.gram_enabled = getattr(model.config, "gram_enabled", False)
         self.current_step = 0
 
     def forward(
@@ -81,7 +82,11 @@ class HLLossHead(nn.Module):
 
         if self.training:
             h, l = carry if carry is not None else self.model.initial_state(B)
-            h, l, logits, q_logits = self.model.forward_supervision_step(h, l, input_embeddings)
+            # R8c: pass labels so terminal GRAM draws from the posterior (training).
+            # kl is None unless gram_enabled (then it's the terminal KL(q||p)).
+            h, l, logits, q_logits, kl = self.model.forward_supervision_step(
+                h, l, input_embeddings, labels=labels
+            )
 
             recon_loss = (self.loss_fn(logits, labels, ignore_index=IGNORE_LABEL_ID) / loss_divisor).sum()
             with torch.no_grad():
@@ -93,6 +98,16 @@ class HLLossHead(nn.Module):
             )
             total_loss = recon_loss + 0.5 * qhalt_loss
 
+            # R8c: terminal GRAM KL with linear warmup (per-supervision-step KL).
+            gram_kl_val = None
+            if kl is not None:
+                cfg = self.model.config
+                effective_beta = cfg.gram_beta
+                if cfg.gram_kl_warmup_steps > 0:
+                    effective_beta = cfg.gram_beta * min(1.0, self.current_step / cfg.gram_kl_warmup_steps)
+                total_loss = total_loss + effective_beta * (kl * B)
+                gram_kl_val = kl.detach()
+
             with torch.no_grad():
                 metrics = {
                     "count": valid.sum(),
@@ -102,6 +117,8 @@ class HLLossHead(nn.Module):
                     "q_halt_loss": qhalt_loss.detach(),
                     "q_halt_accuracy": (valid & ((q_logits >= 0) == seq_correct)).sum(),
                 }
+                if gram_kl_val is not None:
+                    metrics["gram_kl"] = gram_kl_val * valid.sum()
 
             # TRM recipe detaches the carry between supervision steps (per-step
             # backward in train_batch_hl). R8b-e (hl_detach_carry=False) keeps the
@@ -110,11 +127,15 @@ class HLLossHead(nn.Module):
             return carry_out, total_loss, metrics, {}, torch.tensor(True, device=device)
 
         # --- Eval: run all n_sup supervision steps ---
+        # Single-shot metrics use the DETERMINISTIC decode (the mode), comparable
+        # to R8a. GRAM diversity is measured separately via forward_gram_samples.
         N = self.n_sup
         h, l = self.model.initial_state(B)
         all_logits, all_q_logits, all_h = [], [], []
         for _ in range(N):
-            h, l, logits, q_logits = self.model.forward_supervision_step(h, l, input_embeddings)
+            h, l, logits, q_logits, _ = self.model.forward_supervision_step(
+                h, l, input_embeddings, deterministic=True
+            )
             all_logits.append(logits)
             all_q_logits.append(q_logits)
             all_h.append(h)
@@ -171,6 +192,45 @@ class HLLossHead(nn.Module):
         q_stop_idx = (q_first_halt - 1).long().clamp(0, N - 1)
         q_stop_correct = step_exact.gather(1, q_stop_idx.unsqueeze(1)).squeeze(1)
         metrics["qhalt_stop_accuracy"] = (valid & q_stop_correct).sum()
+
+        # --- R8c: terminal-GRAM multi-trajectory eval metrics ---
+        # Separate path: M prior-sampled terminal decodes off the converged slow
+        # state. Mirrors EnergyLossHead's GRAM block (perturbation-only diversity).
+        if self.gram_enabled:
+            cfg = self.model.config
+            # Prior sigma: average exp(0.5*logvar_p) on the converged slow state.
+            pooled = all_h[-1].mean(dim=1)
+            _, logvar_p = self.model._gram_split(self.model.gram_prior_mlp(pooled))
+            metrics["gram_sigma_mean"] = torch.exp(0.5 * logvar_p).mean() * valid.sum()
+
+            M = cfg.gram_num_samples
+            all_traj_preds, all_traj_q = self.model.forward_gram_samples(batch, M)  # [M,B,seq], [M,B]
+            traj_correct = mask.unsqueeze(0) & (all_traj_preds == labels.unsqueeze(0))
+            traj_seq_correct = traj_correct.sum(-1) == loss_counts.unsqueeze(0)  # [M, B]
+
+            # Majority vote: per-position modal token across M trajectories.
+            maj_preds = torch.mode(all_traj_preds, dim=0).values  # [B, seq]
+            maj_correct = mask & (maj_preds == labels)
+            maj_seq_correct = maj_correct.sum(-1) == loss_counts
+            metrics["gram_majority_exact"] = (valid & maj_seq_correct).sum()
+
+            # Q-halt best-of-N: pick the trajectory with the highest Q-halt logit.
+            best_q_idx = torch.argmax(all_traj_q, dim=0)  # [B]
+            bestq_seq_correct = traj_seq_correct.gather(0, best_q_idx.unsqueeze(0)).squeeze(0)
+            metrics["gram_qhalt_bestof_exact"] = (valid & bestq_seq_correct).sum()
+
+            # Posterior-leak probe: force posterior (label-conditioned) terminal decode.
+            if cfg.gram_posterior_eval_probe:
+                ph, pl = self.model.initial_state(B)
+                post_logits = None
+                for _ in range(N):
+                    ph, pl, post_logits, _, _ = self.model.forward_supervision_step(
+                        ph, pl, input_embeddings, labels=labels, force_posterior=True
+                    )
+                post_preds = torch.argmax(post_logits, dim=-1)
+                post_correct = mask & (post_preds == labels)
+                post_seq_correct = post_correct.sum(-1) == loss_counts
+                metrics["gram_posterior_eval_exact"] = (valid & post_seq_correct).sum()
 
         # Final outputs for evaluators. No energy head in HL — zeros keep
         # arc.py's required_outputs contract; energy-ranked pass@K is meaningless.

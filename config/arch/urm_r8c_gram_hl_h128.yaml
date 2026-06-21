@@ -1,0 +1,59 @@
+# R8c — FAITHFUL terminal GRAM on the TRUE H/L hierarchy. Retests the R7
+# "stochasticity is redundant with augmentation" verdict, which was established
+# ONLY on flattened single-component recurrence (no slow carry). The hierarchy
+# now provides the slow high-level carry GRAM's mechanism actually requires.
+#
+# Mechanism: identical to R8a (separate fL/fH at h=128, hl_T=2, hl_K=3, n_sup=4,
+# one decode per supervision step, detach-between-steps TRM recipe) PLUS terminal
+# GRAM on the SLOW state only: h_decode = u_T + eps_T at each supervision step's
+# final fH transition, decoded terminally. fL stays fully deterministic. eps_T is
+# a k=16 per-example bottleneck draw (prior at eval, posterior at train). KL on the
+# terminal transition only, with warmup. Carry forward is the CLEAN u_T.
+#
+# PRE-COMMITTED FRAMING: this is a REDUNDANCY TEST, not a bid to win. Expected and
+# acceptable outcome is a null (faithful GRAM confirms R7's verdict generalizes
+# from flattened to hierarchical). The only positive that matters is perturbation
+# diversity proving ORTHOGONAL to augmentation diversity in the three-arm eval
+# (scripts/eval_parallel_decode.py). Corrected pass@K bar: flat h=192 @ 320K =
+# 74.9-78.3% pass@1000 (NOT R8a's superseded 65.58%). See docs_hypotheses.md "R8c".
+#
+# Budget: matched to R8a — same number of BATCHES (epochs=31590), n_sup=4 =>
+# 320K optimizer steps, ~7h on 3090. GRAM multi-sample eval (M=8) adds eval-only
+# cost; training compute is identical to R8a.
+name: urm.urm_hl@HLModel
+loss:
+  name: losses@HLLossHead
+  loss_type: stablemax_cross_entropy
+
+num_layers: 1
+hidden_size: 128
+num_heads: 4
+expansion: 2
+
+attn_dropout: 0.1
+mlp_dropout: 0.1
+
+puzzle_emb_ndim: ${.hidden_size}
+pos_encodings: rope
+
+hl_T: 2
+hl_K: 3
+n_sup: 4
+
+# R8c terminal GRAM (slow-state, decode-only). Held faithful to R7e's leak-tight
+# settings: k=16 bottleneck, learned sigma_theta, KL warmup. gram_detach_posterior_recon
+# left FALSE initially (the bottleneck alone was leak-tight in R7c2/R7e on the flat
+# arch); the terminal-on-slow-carry leak surface differs, so the posterior_eval_probe
+# is run early to confirm a healthy (non-collapsed, non-leaking) KL. If the probe
+# shows a leak, flip gram_detach_posterior_recon to true.
+gram_enabled: true
+gram_beta: 0.1
+gram_mlp_hidden: 64
+gram_latent_dim: 16
+gram_num_samples: 8
+gram_detach_posterior_recon: false
+gram_kl_warmup_steps: 1500
+gram_eps_scale: 1.0
+
+ema: True
+ema_rate: 0.999

@@ -83,6 +83,9 @@ Solo research project by David Colmenares (CMU Robotics PhD, Research Scientist 
 
 These are hard-won lessons. Violating any of these will waste experiment cycles.
 
+### Claude Code prompt structure
+When generating prompts for Claude Code: open with "read CLAUDE.md for project context", state the task, then the steps. Have it log the experiment in `docs_hypotheses.md`, run `conda activate urm && python -m pytest tests/ -v` and fix any failures, then `git commit` with a descriptive message.
+
 ### MCMC operates in hidden space (FIXED)
 MCMC gradients are taken w.r.t. transformer hidden states directly — the output of the URM recurrence loop. Both compute_joint_energy and lm_head expect hidden states; never convert to soft-embeddings (logits → softmax → embed_tokens). Previous implementation was buggy; now fixed.
 

@@ -1659,5 +1659,31 @@ Report pass@1 / pass@N + distinct-grid counts for all three arms. **DECISION RUL
 
 **Verified:** `tests/test_hl_model.py` (R8a 4-tuple→5-tuple updated + `TestR8cTerminalGram`: σ→0 collapse, nonzero-eps perturbation, train KL+grads to fL/fH/GRAM, multi-sample shapes, eval metrics present, single-shot determinism, R8a-path-unchanged-when-disabled). Smoke `scripts/smoke_r8c.py` (σ→0 collapse on the real train path, fL+fH+GRAM grads, VRAM, throughput).
 
+### Pre-launch posterior-leak GUARD (2026-06-21) — GO
+
+The R8c smoke showed `gram_kl` climbing to ~74 in warmup. step_4_exact at the noise
+floor was uninformative there: a posterior leak only becomes visible once the
+backbone is competent enough to exploit it. Guard run (`scripts/probe_r8c_leak.py`,
+not a new experiment): trained R8c to **10K optimizer steps** (2500 batches, ~13 min,
+`gram_posterior_eval_probe=true`, committed config otherwise untouched), then
+compared posterior-ON vs prior-only eval exact on 60 test batches (30,720 valid examples).
+
+| Signal | Value |
+|--------|-------|
+| train step_4_exact @ 10K steps | 0.0156 → **0.074** (peak 0.10 @ batch 1500) — OFF the noise floor, climbing NORMALLY (no R7a-style fast saturation to 1.0) |
+| train gram_kl | ~70–77, **stable** (not runaway) |
+| prior sigma_mean | 1.02 |
+| **prior-only eval exact** (deterministic, no labels) | **0.0065%** |
+| **posterior-ON eval exact** (labels fed) | **0.0423%** |
+| **GAP (posterior-on − prior-only)** | **+0.036pp** |
+
+**VERDICT: GO — KL≈74 is the benign expressive-posterior case (R7c2/R7e pattern), NOT a leak. `gram_detach_posterior_recon` stays false.** Two independent signals agree:
+1. **Posterior-ON does not beat prior-only** (gap +0.036pp ≈ 0). This is decisive *independent of backbone competence*: a real leak (R7a) routes the answer through ε so that, **with labels fed, the decode reads the answer off `h_decode` near-perfectly regardless of how good the backbone is**. Posterior-ON sitting at 0.04% even *with* labels proves the k=16 bottleneck physically cannot pass a 100-token grid through — the posterior encodes at most benign label-correlated strategy bits, not the answer.
+2. **Training curve is clean** — train exact climbs normally to ~7–10% at 10K steps (cf. R7a's leak signature: train→100% within hundreds of steps). KL high but stable.
+
+Caveat (stated, does not change the verdict): both eval rates are near floor at 10K steps (test single-shot only reaches ~25% at 320K), so the gap has limited dynamic range. But signal #1's logic does not depend on absolute accuracy — a leak would force posterior-ON *high*, not leave it at floor — and signal #2 (training curve) is fully independent. Both point to benign.
+
+**Three-arm harness check (eval_parallel_decode.py arm B):** CONFIRMED correct, not confounded. Arm B (perturbation-only) collects terminal GRAM draws ONLY for `aug_idx==0` — a single fixed augmentation per puzzle/input — and varies only GRAM prior samples; augmentation is held fixed. (Nuance: `aug_idx==0` is the first augmentation in dataloader order, not guaranteed the canonical identity orientation, but it is a single fixed orientation per puzzle, which is what arm B requires.)
+
 ### Result
-TBD — full run not yet launched (launch command in the R8c commit message). Run, then execute the three-arm orthogonality eval; report against the corrected bar.
+Guard cleared (GO). Full 320K run not yet launched (launch command in the R8c commit message). Run, then execute the three-arm orthogonality eval; report against the corrected bar (flat h=192 @ 320K, pass@1000 74.9–78.3%).

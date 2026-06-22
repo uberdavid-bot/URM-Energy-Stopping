@@ -1685,5 +1685,33 @@ Caveat (stated, does not change the verdict): both eval rates are near floor at 
 
 **Three-arm harness check (eval_parallel_decode.py arm B):** CONFIRMED correct, not confounded. Arm B (perturbation-only) collects terminal GRAM draws ONLY for `aug_idx==0` — a single fixed augmentation per puzzle/input — and varies only GRAM prior samples; augmentation is held fixed. (Nuance: `aug_idx==0` is the first augmentation in dataloader order, not guaranteed the canonical identity orientation, but it is a single fixed orientation per puzzle, which is what arm B requires.)
 
-### Result
-Guard cleared (GO). Full 320K run not yet launched (launch command in the R8c commit message). Run, then execute the three-arm orthogonality eval; report against the corrected bar (flat h=192 @ 320K, pass@1000 74.9–78.3%).
+### Result (2026-06-21, 320K opt steps / 6h59m) — ORTHOGONALITY REOPENS, but NOT a practical win (accuracy tax persists). 1 seed — NOT yet a claim.
+
+Run `R8c-gram-hl-h128-260621` (wandb `sgp4buer`). 301K params, 3.18 it/s. Training healthy and leak-free: train step_4_exact 68.4%, `gram_kl` settled to ~56 (down from the ~70 warmup peak — the warmup-completion path the leak guard predicted), no saturation. Three-arm eval: `results/r8c_three_arm_eval.txt` (163 backbone passes + 79,480 terminal draws, 61.5s).
+
+**Two findings, both load-bearing — report them together, do not cherry-pick the orthogonality.**
+
+**1. The GRAM accuracy TAX persists on the hierarchy (R7's core finding generalizes).** The deterministic backbone is materially worse than R8a's. Arm A (augmentation-only, deterministic decode — directly comparable to R8a's arc.py pass@K):
+
+| metric | R8c arm A | R8a (s0) | corrected bar: flat h=192 @320K |
+|--------|----------:|---------:|--------------------------------:|
+| pass@1 | 16–20% | 32.47% | — |
+| pass@100 | 31.82% | 61.04% | — |
+| pass@1000 | **38.96%** | 65.58% | **74.9–78.3%** |
+
+R8c's deterministic pass@1000 (≈39%, corroborated by wandb ARC/pass@1000 42.2%) sits **~26pp below R8a** and **~36pp below the corrected flat bar**. Training with the posterior perturbation + KL shaped a worse-generalizing backbone — the same accuracy tax R7a–R7e paid on the flat arch, now on the hierarchy. The slow carry did NOT buffer the tax away.
+
+**2. Perturbation diversity is ORTHOGONAL to augmentation on the hierarchy (QUALITATIVE flip vs flattened R7e).** Arm C (aug × perturb) compounds beyond max(A,B) at high budget — the one outcome the pre-committed rule flagged as line-reopening:
+
+| N | A (aug-only) | B (perturb-only) | C (cross) | C − max(A,B) | verdict |
+|---:|---:|---:|---:|---:|:--|
+| 5 | 19.48% | 19.48% | 19.48% | +0.00 | neutral |
+| 10 | 22.73% | 19.48% | 22.08% | −0.65 | redundant |
+| 100 | 31.82% | 24.68% | **37.66%** | **+5.84** | ORTHOGONAL |
+| 1000 | 38.96% | 25.32% | **46.75%** | **+7.79** | ORTHOGONAL |
+
+This is a genuine **qualitative reversal of the R7e (flattened) verdict**, where arm C *never* beat arm A at any N (C was redundant/worse throughout). Mechanism is coherent: arm B alone is weak (distinct grids grow 3.2→146.3 but pass@N saturates at ~25% — diverse-but-mostly-wrong, exactly like R7e), yet B's errors are *decorrelated from* augmentation's, so the union (C) catches solutions neither finds alone. **The two-timescale slow carry is what converts hidden-space perturbation from redundant (flattened) to orthogonal (hierarchical)** — the load-bearing role R7e's scope-caveat predicted for the hierarchy.
+
+**Synthesis — orthogonal but uncompetitive.** The mechanism question reopens (perturbation adds real, compounding diversity the slow carry unlocked), BUT it is **NOT a practical win**: arm C's best (46.75% @ N=1000) is off a GRAM-degraded base, still **~28–31pp below the augmentation-only flat baseline (74.9–78.3%)**. Orthogonal diversity stacked on a taxed backbone loses to plain augmentation on a clean one. Single-shot did not stay "flat vs R8a" as hypothesized — it *dropped* (the tax), so the "diversity helps voting not the mode" framing is complicated here: the tax lowers the mode AND the augmentation-voted ceiling, while perturbation adds orthogonal voting diversity on top.
+
+**Per the pre-committed rule: the ORTHOGONAL branch fired → flag LOUDLY, do NOT claim, propose a 2-seed confirmation before any orthogonality claim.** The +5.84/+7.79pp margins are consistent across two budgets and mechanistically coherent (unlikely pure noise), but this is 1 seed. **Recommended next (decide before spending the slot):** a 2-seed confirmation of the orthogonality compounding (cheap — eval-only on existing-recipe checkpoints) is the clean confirm. The *practical* lever remains augmentation; the *scientific* contribution, if confirmed, is "the slow two-timescale carry makes hidden-space perturbation orthogonal to input augmentation (it is redundant when flattened) — but GRAM's training tax keeps the orthogonal stack below clean-backbone augmentation, so it reframes rather than beats the augmentation result." Capstones the GRAM line with a sharper claim than a flat null would have.

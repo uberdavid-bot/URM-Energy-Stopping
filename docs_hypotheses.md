@@ -1714,4 +1714,25 @@ This is a genuine **qualitative reversal of the R7e (flattened) verdict**, where
 
 **Synthesis — orthogonal but uncompetitive.** The mechanism question reopens (perturbation adds real, compounding diversity the slow carry unlocked), BUT it is **NOT a practical win**: arm C's best (46.75% @ N=1000) is off a GRAM-degraded base, still **~28–31pp below the augmentation-only flat baseline (74.9–78.3%)**. Orthogonal diversity stacked on a taxed backbone loses to plain augmentation on a clean one. Single-shot did not stay "flat vs R8a" as hypothesized — it *dropped* (the tax), so the "diversity helps voting not the mode" framing is complicated here: the tax lowers the mode AND the augmentation-voted ceiling, while perturbation adds orthogonal voting diversity on top.
 
-**Per the pre-committed rule: the ORTHOGONAL branch fired → flag LOUDLY, do NOT claim, propose a 2-seed confirmation before any orthogonality claim.** The +5.84/+7.79pp margins are consistent across two budgets and mechanistically coherent (unlikely pure noise), but this is 1 seed. **Recommended next (decide before spending the slot):** a 2-seed confirmation of the orthogonality compounding (cheap — eval-only on existing-recipe checkpoints) is the clean confirm. The *practical* lever remains augmentation; the *scientific* contribution, if confirmed, is "the slow two-timescale carry makes hidden-space perturbation orthogonal to input augmentation (it is redundant when flattened) — but GRAM's training tax keeps the orthogonal stack below clean-backbone augmentation, so it reframes rather than beats the augmentation result." Capstones the GRAM line with a sharper claim than a flat null would have.
+**Per the pre-committed rule: the ORTHOGONAL branch fired → flag LOUDLY, do NOT claim, propose a 2-seed confirmation before any orthogonality claim.** The +5.84/+7.79pp margins are consistent across two budgets and mechanistically coherent (unlikely pure noise), but this is 1 seed.
+
+#### Confirmation step 1 — eval-seed STABILITY FLOOR (PASSED, 2026-06-21)
+
+Before spending a trained-seed slot, isolate *sampling* noise: same checkpoint, same augmentation pool, vary ONLY the GRAM prior draws. Added `--seed` to `scripts/eval_parallel_decode.py` (re-seeds the torch RNG *after* model/dataloader setup, so only Phase-1 prior `randn` changes). 4 seeds (`results/r8c_evalseed_{0..3}.txt`):
+
+| seed | arm C − max(A,B) @100 | @1000 | arm C abs @1000 |
+|-----:|----------------------:|------:|----------------:|
+| 0 | +3.90 | +9.09 | 48.05% |
+| 1 | +5.19 | +5.19 | 44.16% |
+| 2 | +2.60 | +7.79 | 46.75% |
+| 3 | +4.55 | +6.49 | 45.45% |
+
+**Margin is positive at every seed** (N=100: +2.6–5.2pp; N=1000: +5.2–9.1pp), never flipping to redundant/neutral at high budget. The compounding is not a single-sampling fluke — it survives GRAM-draw resampling on the fixed checkpoint. (N=5/10 stay neutral/redundant across seeds, as expected — compounding needs budget.) **Stability floor cleared → proceed to the stronger test: a second TRAINED seed.**
+
+#### Confirmation step 2 — cross-TRAINED-seed replication (in progress)
+
+The eval-seed floor only varies sampling on one backbone. The decisive test is whether the compounding margin replicates across an independently *trained* R8c seed (training noise, not just sampling noise). **Pre-committed decision rule (set before the seed-1 result):**
+- **Replicates** (seed-1 arm C also beats max(A,B) at N≥100 by a margin overlapping seed-0's band) → write the orthogonality as the **GRAM-line capstone**: "the slow two-timescale carry makes hidden-space perturbation orthogonal to input augmentation (it is redundant when flattened) — but GRAM's training tax keeps the orthogonal stack below clean-backbone augmentation, so it reframes rather than beats the augmentation result." Sharper than a flat null.
+- **Does not replicate** (seed-1 margin ≈ 0 or negative at N≥100) → report as **single-seed-suggestive**: the eval-seed floor holds but the effect did not survive a retrain; insufficient for a claim. The GRAM line closes on the original R7 redundancy verdict, with R8c logged as "orthogonality seen at 1 trained seed, not replicated."
+
+The *practical* lever remains augmentation regardless (arm C absolute ~45–48% @1000 stays ~28–31pp below the corrected flat bar 74.9–78.3%); replication decides only the *scientific* framing.

@@ -152,6 +152,11 @@ def main():
     parser.add_argument("--checkpoint", required=True)
     parser.add_argument("--data_path", required=True)
     parser.add_argument("--budgets", type=int, nargs="+", default=[5, 10, 100, 1000])
+    parser.add_argument("--seed", type=int, default=0,
+                        help="Re-seeds the torch RNG AFTER model/dataloader setup, so "
+                             "only GRAM prior draws vary (augmentation pool/order fixed). "
+                             "Use to resample terminal samples for an orthogonality "
+                             "stability floor on a single checkpoint.")
     args = parser.parse_args()
 
     os.environ["DISABLE_COMPILE"] = "1"
@@ -192,6 +197,11 @@ def main():
 
     train_state = init_train_state(config, eval_metadata, rank=0, world_size=1)
     train_state.model.eval()
+
+    # Re-seed AFTER setup so only the GRAM prior draws (Phase 1 randn) vary; the
+    # test-set augmentation enumeration is deterministic and already consumed its RNG.
+    torch.manual_seed(args.seed)
+    print(f"GRAM-sampling seed: {args.seed}")
 
     loss_head = train_state.model
     arc_model = loss_head.model

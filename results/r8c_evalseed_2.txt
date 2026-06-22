@@ -1,0 +1,80 @@
+/home/david/projects/URM/pretrain.py:356: FutureWarning: You are using `torch.load` with `weights_only=False` (the current default value), which uses the default pickle module implicitly. It is possible to construct malicious pickle data which will execute arbitrary code during unpickling (See https://github.com/pytorch/pytorch/blob/main/SECURITY.md#untrusted-models for more details). In a future release, the default value for `weights_only` will be flipped to `True`. This limits the functions that could be executed during unpickling. Arbitrary objects will no longer be allowed to be loaded via this mode unless they are explicitly allowlisted by the user via `torch.serialization.add_safe_globals`. We recommend you start setting `weights_only=True` for any use case where you don't have full control of the loaded file. Please open an issue on GitHub for any issues related to this experimental feature.
+  checkpoint = torch.load(resolved_path, map_location="cuda")
+Using checkpoint: checkpoints/R8c-gram-hl-h128-260621/step_80011.pt
+Loading checkpoint checkpoints/R8c-gram-hl-h128-260621/step_80011.pt
+Skipping optimizer state load because load_optimizer_state=False
+GRAM-sampling seed: 2
+Budgets: [5, 10, 100, 1000]
+ARM C factorizations: {5: (1, 5), 10: (2, 5), 100: (10, 10), 1000: (25, 40)}
+Max augmentations needed per puzzle: 1000
+Terminal samples: 1000 (first aug), 40 (other augs)
+
+Phase 1: Processing eval batches...
+  Batch 100: 100 forward passes, 49120 terminal draws
+Phase 1 complete: 163 batches, 163 forward passes, 79480 terminal draws, 62.4s
+
+================================================================================
+PARALLEL DECODE EVAL — THREE-ARM COMPARISON
+================================================================================
+
+Checkpoint: checkpoints/R8c-gram-hl-h128-260621/step_80011.pt
+GRAM enabled: True, latent_dim: 16
+Compute: 163 backbone fwd passes, 79480 terminal eps draws
+Wall-clock: 62.4s total
+
+     N |   Arm |   pass@1 |   pass@N | distinct |           config
+------------------------------------------------------------------
+     5 | A-aug |  16.23% |  19.48% |      3.6 |   5 augs × 1 det
+     5 | B-pert |  15.58% |  18.83% |      3.3 |    1 aug × 5 eps
+     5 | C-cross |  15.58% |  18.83% |      3.3 |   1 augs × 5 eps
+------------------------------------------------------------------
+    10 | A-aug |  18.83% |  22.73% |      6.3 |  10 augs × 1 det
+    10 | B-pert |  16.88% |  21.43% |      5.2 |   1 aug × 10 eps
+    10 | C-cross |  16.23% |  20.78% |      5.6 |   2 augs × 5 eps
+------------------------------------------------------------------
+   100 | A-aug |  20.13% |  31.82% |     34.4 | 100 augs × 1 det
+   100 | B-pert |  18.18% |  24.03% |     26.8 |  1 aug × 100 eps
+   100 | C-cross |  18.83% |  34.42% |     38.9 | 10 augs × 10 eps
+------------------------------------------------------------------
+  1000 | A-aug |  20.13% |  38.96% |    161.9 | 1000 augs × 1 det
+  1000 | B-pert |  16.88% |  27.92% |    146.7 | 1 aug × 1000 eps
+  1000 | C-cross |  18.83% |  46.75% |    254.0 | 25 augs × 40 eps
+------------------------------------------------------------------
+
+================================================================================
+ORTHOGONALITY VERDICT
+================================================================================
+
+N=5:
+  ARM A (aug-only)   pass@5 = 19.48%
+  ARM B (perturb)    pass@5 = 18.83%, distinct = 3.3
+  ARM C (cross)      pass@5 = 18.83% (1×5)
+  Best of A,B = 19.48%
+  → REDUNDANT: C < best(A,B) by -0.65%
+  ARM B distinctness 3.3: modest terminal diversity
+
+N=10:
+  ARM A (aug-only)   pass@10 = 22.73%
+  ARM B (perturb)    pass@10 = 21.43%, distinct = 5.2
+  ARM C (cross)      pass@10 = 20.78% (2×5)
+  Best of A,B = 22.73%
+  → REDUNDANT: C < best(A,B) by -1.95%
+  ARM B distinctness 5.2: substantial terminal diversity
+
+N=100:
+  ARM A (aug-only)   pass@100 = 31.82%
+  ARM B (perturb)    pass@100 = 24.03%, distinct = 26.8
+  ARM C (cross)      pass@100 = 34.42% (10×10)
+  Best of A,B = 31.82%
+  → ORTHOGONAL: C beats best(A,B) by +2.60%
+    Diversity sources compound — publishable finding.
+  ARM B distinctness 26.8: substantial terminal diversity
+
+N=1000:
+  ARM A (aug-only)   pass@1000 = 38.96%
+  ARM B (perturb)    pass@1000 = 27.92%, distinct = 146.7
+  ARM C (cross)      pass@1000 = 46.75% (25×40)
+  Best of A,B = 38.96%
+  → ORTHOGONAL: C beats best(A,B) by +7.79%
+    Diversity sources compound — publishable finding.
+  ARM B distinctness 146.7: substantial terminal diversity
